@@ -294,6 +294,9 @@ jobs:
           gerbil pkg dir --add git.cons.io/mighty-gerbils/gerbil-directory
           gerbil deps --install
           (cd dev && GERBIL_PATH="$GITHUB_WORKSPACE/.gerbil" gerbil deps --install)
+          if [ -x "$GITHUB_WORKSPACE/.gerbil/pkg/github.com/tao3k/gerbil-poo/testing/build.ss" ]; then
+            (cd "$GITHUB_WORKSPACE/.gerbil/pkg/github.com/tao3k/gerbil-poo" && GERBIL_PATH="$GITHUB_WORKSPACE/.gerbil" GERBIL_LOADPATH="$GITHUB_WORKSPACE/.gerbil/lib" ./testing/build.ss compile)
+          fi
       - name: Verify and package this run's dependency prefix
         run: |
           gerbil env gerbil interactive -e '(begin (import :asp-gerbil-scheme/building-api :asp-gerbil-scheme/benchmark-api) (displayln "ascent-dependencies-ready"))'

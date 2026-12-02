@@ -323,7 +323,6 @@ jobs:
       prepared: ${{ steps.semantic-preparation.outcome == 'success' && steps.prepared-artifact.outcome == 'success' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
-      CORCXXFLAGS_GAMBUILD: -pipe -foptimize-sibling-calls -D___SINGLE_HOST_LIMIT=512
       # Completion allowance, separate from unchanged timed performance gates.
       ASCENT_GXTEST_TIMEOUT: "600s"
     steps:
@@ -464,7 +463,6 @@ jobs:
     timeout-minutes: 20
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
-      CORCXXFLAGS_GAMBUILD: -pipe -foptimize-sibling-calls -D___SINGLE_HOST_LIMIT=512
       ASCENT_GXTEST_TIMEOUT: "600s"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

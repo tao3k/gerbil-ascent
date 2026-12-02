@@ -67,10 +67,9 @@
     (hash-put! declared-value-shapes value (cons kind 0)))
   value)
 ;; BEGIN GENERATED PREPARATION VALUE-SHAPE
-(def (declared-value-shape? (kind : :symbol) value) => :boolean
+(def (declared-value-shape? kind value)
   (let (entry (hash-get declared-value-shapes value))
-    (if (and entry (eq? kind (car entry)) (= (object-revision value) (cdr entry)))
-      #t #f)))
+    (and entry (eq? kind (car entry)) (= (object-revision value) (cdr entry)))))
 ;; END GENERATED PREPARATION VALUE-SHAPE
 
 ;; These factories own every field specification. Arbitrary caller objects
@@ -110,17 +109,14 @@
 (def relation-protocol-current? (canonical-validation-current? GerbilAscentRelationContract +relation-slots+))
 ;; These providers have no caller getter/callback on the selected path. Arbitrary
 ;; providers must enter complete admission once, preserving all callback order.
-(def (owned-canonical-relation? value) => :boolean
-  (if (and (declared-value-shape? 'relation value)
-           (gerbil-ascent-canonical-hash-index-provider? (.ref value 'index-provider))
-           (gerbil-ascent-canonical-set-storage-provider? (.ref value 'storage-provider))
-           (relation-metadata-current?))
-    #t #f))
-(def (relation-value? value) => :boolean
-  (if (if (and (owned-canonical-relation? value) (relation-protocol-current?))
-        (element? +relation-value+ value)
-        (element? GerbilAscentRelationContract value))
-    #t #f))
+(def (owned-canonical-relation? value)
+  (and (declared-value-shape? 'relation value)
+       (gerbil-ascent-canonical-hash-index-provider? (.ref value 'index-provider))
+       (gerbil-ascent-canonical-set-storage-provider? (.ref value 'storage-provider))
+       (relation-metadata-current?)))
+(def (relation-value? value)
+  (if (and (owned-canonical-relation? value) (relation-protocol-current?))
+      (element? +relation-value+ value) (element? GerbilAscentRelationContract value)))
 (def (gerbil-ascent-check-owned-relation-value value)
   (if (and (owned-canonical-relation? value) (relation-protocol-current?)
            (element? +relation-value+ value)) value
@@ -191,22 +187,21 @@
 
 ;; BEGIN GENERATED OWNED DECLARATION VALUES
 (def term-value-current? (canonical-value-check-current? GerbilAscentTermContract '(kind value)))
-(def (canonical-term-value? value) => :boolean
-  (if (if (term-value-current?) (element? +term-value+ value)
-        (element? GerbilAscentTermContract value))
-    #t #f))
+(def (canonical-term-value? value)
+  (if (term-value-current?) (element? +term-value+ value)
+      (element? GerbilAscentTermContract value)))
 ;;; Check fresh factory values without retaining any successful admission.
 ;; : (-> Term Term)
 (def (gerbil-ascent-check-owned-term-value value)
   (if (and (declared-value-shape? 'term value) (term-value-current?)
            (element? +term-value+ value)) value
       (validate GerbilAscentTermContract value)))
-(def (term-value? value) => :boolean
+(def (term-value? value)
   (if (declared-value-shape? 'term value)
     (canonical-term-value? value)
-    (if (element? GerbilAscentTermContract value) #t #f)))
-(def (terms-value? value) => :boolean
-  (if (and (list? value) (andmap term-value? value)) #t #f))
+    (element? GerbilAscentTermContract value)))
+(def (terms-value? value)
+  (and (list? value) (andmap term-value? value)))
 (def +terms+ (slot-contract 'ascent/terms terms-value?))
 
 ;;; Atom plans bind one relation name to ordered terms and one open planning
@@ -236,15 +231,13 @@
 (def atom-value-check-current?
   (canonical-value-check-current? GerbilAscentAtomContract
                                   '(ascent-clause-kind relation terms .plan)))
-(def (owned-atom-fields? value) => :boolean
-  (if (and (declared-value-shape? 'atom value) (term-value-current?)
-           (let (terms (.ref value 'terms))
-             (and (list? terms) (andmap (cut declared-value-shape? 'term <>) terms))))
-    #t #f))
-(def (atom-value? value) => :boolean
-  (if (if (owned-atom-fields? value) (canonical-atom-value? value)
-        (element? GerbilAscentAtomContract value))
-    #t #f))
+(def (owned-atom-fields? value)
+  (and (declared-value-shape? 'atom value) (term-value-current?)
+       (let (terms (.ref value 'terms))
+         (and (list? terms) (andmap (cut declared-value-shape? 'term <>) terms)))))
+(def (atom-value? value)
+  (if (owned-atom-fields? value) (canonical-atom-value? value)
+      (element? GerbilAscentAtomContract value)))
 ;;; Unknown children or changed protocol dispatch use complete public admission.
 ;; : (-> Atom Atom)
 (def (gerbil-ascent-check-owned-atom-value value)
@@ -364,12 +357,11 @@
            checked-operator: (.cc Type. .element?: (lambda (v) (or (not v) (vector? v))))
            output-pattern: (.cc Type. .element?: not)
            .plan: (.cc Type. .element?: procedure?))))
-(def (owned-aggregate-fields? value) => :boolean
-  (if (and (declared-value-shape? 'aggregate value) (term-value-current?)
-           (symbol? (.ref value 'variable)) (not (.ref value 'output-pattern))
-           (let (terms (.ref value 'terms))
-             (and (list? terms) (andmap (cut declared-value-shape? 'term <>) terms))))
-    #t #f))
+(def (owned-aggregate-fields? value)
+  (and (declared-value-shape? 'aggregate value) (term-value-current?)
+       (symbol? (.ref value 'variable)) (not (.ref value 'output-pattern))
+       (let (terms (.ref value 'terms))
+         (and (list? terms) (andmap (cut declared-value-shape? 'term <>) terms)))))
 (def (gerbil-ascent-make-aggregate-value prototype output-value relation-name atom-terms input-variables aggregate-procedure matcher operator-descriptor lower)
   (remember-value-shape! 'aggregate
     (.o (:: self prototype) ascent-clause-kind: 'aggregate variable: output-value
@@ -380,19 +372,17 @@
   (if (and (owned-aggregate-fields? value) (aggregate-value-current?)
            (element? +aggregate-value+ value)) value
       (validate GerbilAscentAggregateContract value)))
-(def (public-clause-value? clause) => :boolean
-  (if (or (atom-value? clause)
-          (element? GerbilAscentGuardContract clause)
-          (element? GerbilAscentGeneratorContract clause)
-          (element? GerbilAscentBindingContract clause)
-          (element? GerbilAscentNegationContract clause)
-          (element? GerbilAscentAggregateContract clause))
-    #t #f))
-(def (clause-value? clause) => :boolean
-  (if (or (and (owned-aggregate-fields? clause) (aggregate-predecessors-current?)
-               (aggregate-value-current?) (element? +aggregate-value+ clause))
-          (public-clause-value? clause))
-    #t #f))
+(def (public-clause-value? clause)
+  (or (atom-value? clause)
+      (element? GerbilAscentGuardContract clause)
+      (element? GerbilAscentGeneratorContract clause)
+      (element? GerbilAscentBindingContract clause)
+      (element? GerbilAscentNegationContract clause)
+      (element? GerbilAscentAggregateContract clause)))
+(def (clause-value? clause)
+  (or (and (owned-aggregate-fields? clause) (aggregate-predecessors-current?)
+           (aggregate-value-current?) (element? +aggregate-value+ clause))
+      (public-clause-value? clause)))
 ;; END GENERATED OWNED AGGREGATE VALUE
 
 (def +clauses+
@@ -427,22 +417,22 @@
              (and (list? body-atoms) (andmap atom-value? body-atoms)))))))
 (def rule-value-current?
   (canonical-value-check-current? GerbilAscentRuleContract '(heads body)))
-(def (owned-rule-fields? value) => :boolean
-  (if (and (declared-value-shape? 'rule value) (atom-value-check-current?)
-           (term-value-current?)
-           (let ((heads (.ref value 'heads)) (body (.ref value 'body)))
-             (and (list? heads) (list? body)
-                  (andmap owned-atom-fields? heads) (andmap owned-atom-fields? body))))
-    #t #f))
-(def (gerbil-ascent-make-rule-value prototype (head-values : :list) (body-values : :list))
+(def (owned-rule-fields? value)
+  (and (declared-value-shape? 'rule value) (atom-value-check-current?)
+       (term-value-current?)
+       (let ((heads (.ref value 'heads)) (body (.ref value 'body)))
+         (and (list? heads) (list? body)
+              (andmap owned-atom-fields? heads) (andmap owned-atom-fields? body)))))
+;; : (-> Prototype [Atom] [Clause] Rule)
+(def (gerbil-ascent-make-rule-value prototype head-values body-values)
   (remember-value-shape! 'rule
     (.o (:: @ prototype) heads: head-values body: body-values)))
-(def (rule-value? value) => :boolean
+(def (rule-value? value)
   ;; A failed Atom may still enter another public clause descriptor. Preserve
   ;; those classifier/admission callbacks rather than treating view failure as rejection.
   (if (and (rule-value-current?) (owned-rule-fields? value)
            (element? +rule-value+ value)) #t
-      (if (element? GerbilAscentRuleContract value) #t #f)))
+      (element? GerbilAscentRuleContract value)))
 ;; : (-> Rule Rule)
 (def (gerbil-ascent-check-owned-rule-value value)
   (if (and (rule-value-current?) (owned-rule-fields? value)

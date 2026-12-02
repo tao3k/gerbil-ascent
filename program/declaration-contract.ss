@@ -127,7 +127,7 @@
 ;; existing direct instance instrumentation used by the semantic cost control.
 ;; This caches descriptor identity only, never the result for an input value.
 ;; BEGIN GENERATED PREPARATION METADATA-GUARD
-(def (canonical-metadata-current? contract (slots : :list)) => :procedure
+(def (canonical-metadata-current? contract slots)
   (let* ((fields (.ref contract 'responsibilities))
          (descriptors (cons contract (map (cut .ref fields <>) slots)))
          ;; Revisions are pure identity reads. A shared field descriptor (for
@@ -143,11 +143,11 @@
            (andmap (lambda (slot descriptor) (eq? (.ref/cached fields slot) descriptor)) slots (cdr descriptors))
            (andmap (lambda (descriptor classifier) (eq? (.ref/cached descriptor '.classify) classifier))
                    descriptors classifiers)))))
-(def (canonical-value-member contract view (slots : :list)) => :procedure
+(def (canonical-value-member contract view slots)
   (let (current? (canonical-value-check-current? contract slots))
     (lambda (value)
       (if (current?) (element? view value) (element? contract value)))))
-(def (canonical-validation-current? contract (slots : :list)) => :procedure
+(def (canonical-validation-current? contract slots)
   (let* ((fields (.ref contract 'responsibilities))
          (descriptors (delete-duplicates/hash (map (cut .ref fields <>) slots) table: (make-hash-table-eq)))
          (missing (gensym 'missing-validation-protocol))
@@ -167,7 +167,8 @@
                      (.ref/cached (vector-ref entry 0) (vector-ref entry 1) missing-default))) entries))))
 ;;; Capture metadata/method identities for a callback-free compatible value view.
 ;;; The caller proves view compatibility; this predicate never admits a value.
-(def (canonical-value-check-current? contract (slots : :list)) => :procedure
+;; : (-> Contract [Symbol] (-> Boolean))
+(def (canonical-value-check-current? contract slots)
   (let ((metadata? (canonical-metadata-current? contract slots))
         (protocol? (canonical-validation-current? contract slots)))
     (lambda () (and (metadata?) (protocol?)))))

@@ -23,7 +23,7 @@
 ;;; The thunk captures only owned read-only rows, never a previous cut. Scalar
 ;;; classification invokes no user code and does not replace row admission.
 ;; BEGIN GENERATED SCALAR MATERIALIZATION
-(def (capture-source-materialization (base : :list) (additions : :list) (rows : :list)) => source-materialization
+(def (capture-source-materialization base additions rows)
   (make-source-materialization base additions rows
     (delay (andmap (cut andmap relational-scalar? <>) rows))))
 ;; END GENERATED SCALAR MATERIALIZATION

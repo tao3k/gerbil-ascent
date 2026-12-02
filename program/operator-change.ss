@@ -50,7 +50,7 @@
 
 ;;; Closing the root with an empty input checks captures without borrowing or
 ;;; duplicating the request rows; only captured finite rows enter this table.
-(def (change-analysis (transformer :~ relational-transform?))
+(def (change-analysis transformer)
   (operator-analysis-checked-rows
    (analyze-operator-graph
     (relational-op-apply transformer
@@ -59,7 +59,7 @@
 
 ;;; Build ordered buckets from admitted private rows. Never expose these row
 ;;; tails: every public result is still independently copied before publication.
-(def (ordered-mapping-index (node :~ relational-op?) (rows : :list))
+(def (ordered-mapping-index node rows)
   (let* ((width (vector-ref (relational-op-data node) 0))
          (index (make-hash-table))
          (keys (with-list-builder (put!)
@@ -70,7 +70,7 @@
     (for-each (lambda (key) (hash-put! index key (reverse! (hash-ref index key)))) keys)
     index))
 
-(def (capture-mapping-indexes (checked-rows :~ hash-table?))
+(def (capture-mapping-indexes checked-rows)
   (let (indexes (make-hash-table-eq))
     (hash-for-each (lambda (node rows)
       (when (eq? (relational-op-kind node) 'flatmap)

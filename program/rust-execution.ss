@@ -21,7 +21,7 @@
 (def (same (left :~ hash-table?) (right :~ hash-table?))
   (node "binary" (cons "operator" "equal") (cons "left" left) (cons "right" right)))
 ;; BEGIN GENERATED BORROWED MATCH
-(def (match-function (function-name : :string) (body :~ hash-table?))
+(def (match-function function-name body)
   (function function-name
     '(("state" . "&mut crate::execution::MatchState") ("term" . "&crate::execution::Pattern") ("value" . "crate::execution::Cell"))
     "bool" body))

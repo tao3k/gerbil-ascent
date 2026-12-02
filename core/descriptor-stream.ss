@@ -4,6 +4,7 @@
 (export gerbil-ascent-certificate-terms!)
 
 ;; gerbil-ascent-certificate-terms!
+;; : (-> SourceTerms Actions SlotMap Natural Boolean (Maybe Natural))
 ;; | doc m%
 ;;     Check source/action agreement using a private slot map, never the compiler map.
 ;;
@@ -14,7 +15,7 @@
 ;;     ;; => 0
 ;;     ```
 ;;   %
-(def (gerbil-ascent-certificate-terms! (sources : :list) actions (slots :~ hash-table?) (count : :integer) (head? : :boolean))
+(def (gerbil-ascent-certificate-terms! sources actions slots count head?)
   (let/cc reject
     (unless (and (list? actions) (= (length sources) (length actions))) (reject #f))
     (for-each
@@ -32,6 +33,7 @@
 (export gerbil-ascent-certificate-keys?)
 
 ;; gerbil-ascent-certificate-keys?
+;; : (-> SourceTerms Columns Keys SlotMap Boolean)
 ;; | doc m%
 ;;     Check each finite key coordinate against the independently reconstructed slot map.
 ;;
@@ -42,23 +44,22 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (gerbil-ascent-certificate-keys? (sources : :list) columns keys (slots :~ hash-table?)) => :boolean
-  (if (let/cc reject
-        (unless (and (list? columns) (list? keys) (= (length columns) (length keys))) (reject #f))
-        (unless (null? columns)
-          (let* ((view (list->vector sources)) (width (vector-length view)))
-            (for-each
-              (lambda (column key)
-                (unless (and (exact-integer? column) (<= 0 column) (< column width)) (reject #f))
-                (let (source (vector-ref view column))
-                  (with ([kind . payload] source)
-                    (case kind
-                    ((literal) (unless (equal? key source) (reject #f)))
-                    ((variable)
-                      (let (known (hash-get slots payload))
-                        (unless (and known (pair? key)) (reject #f))
-                        (with ([key-kind . key-slot] key)
-                          (unless (and (eq? key-kind 'bound) (eqv? key-slot known)) (reject #f)))))
-                    (else (reject #f)))))) columns keys)))
-        #t)
-    #t #f))
+(def (gerbil-ascent-certificate-keys? sources columns keys slots)
+  (let/cc reject
+    (unless (and (list? columns) (list? keys) (= (length columns) (length keys))) (reject #f))
+    (unless (null? columns)
+      (let* ((view (list->vector sources)) (width (vector-length view)))
+        (for-each
+          (lambda (column key)
+            (unless (and (exact-integer? column) (<= 0 column) (< column width)) (reject #f))
+            (let (source (vector-ref view column))
+              (with ([kind . payload] source)
+                (case kind
+                ((literal) (unless (equal? key source) (reject #f)))
+                ((variable)
+                  (let (known (hash-get slots payload))
+                    (unless (and known (pair? key)) (reject #f))
+                    (with ([key-kind . key-slot] key)
+                      (unless (and (eq? key-kind 'bound) (eqv? key-slot known)) (reject #f)))))
+                (else (reject #f)))))) columns keys)))
+    #t))

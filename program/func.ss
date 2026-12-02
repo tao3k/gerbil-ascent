@@ -78,7 +78,7 @@
 ;;; Only canonical, callback-free producers may borrow this construction extent.
 ;;; The receiver runs after ordinary checks have been restored, including throws.
 ;; BEGIN GENERATED DSL-ROOT
-(def (receive-inert-declarations (construct : :procedure) (receive : :procedure))
+(def (receive-inert-declarations construct receive)
   (call-with-values
    (lambda ()
      (parameterize ((current-declaration-check (lambda (_contract value) value)))
@@ -87,7 +87,9 @@
 
 ;;; Publish through the public root descriptor once, after restoring ordinary
 ;;; constructor checks. No responsibility override or Term result cache escapes.
-(def (gerbil-ascent-construct-inert-program (construct : :procedure))
+;; : (forall (p a) (-> (-> (Values p a)) (Values p a)))
+;; : (-> InertProgramConstructor (Values ValidatedProgram OutputHandle))
+(def (gerbil-ascent-construct-inert-program construct)
   (receive-inert-declarations construct
    (case-lambda
      ((program) (validate GerbilAscentProgramContract program))
@@ -100,7 +102,7 @@
 ;; BEGIN GENERATED DSL-RULE-EXTENT
 ;; The macro supplies only closed rule constructors. Its receiver evaluates
 ;; all later declaration arguments with ordinary validation restored.
-(def (gerbil-ascent-construct-inert-rules (construct : :procedure))
+(def (gerbil-ascent-construct-inert-rules construct)
   (if (and (eq? (current-declaration-check) validate)
            (gerbil-ascent-closed-rule-contracts-current?))
     (let (rules (receive-inert-declarations construct values))

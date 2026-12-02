@@ -3,7 +3,8 @@
 (export relational-role-source? relational-role-head?)
 ;;; Boundary: the caller admits role symbols before invoking this pure kernel.
 ;;; Invariant: permissions grant no source handle and publish no mutable state.
-(def (relational-role-source? role) => :boolean
+;; : (-> RelationRole Boolean)
+(def (relational-role-source? role)
   (case role
     ((input) #t)
     ((derived) #f)
@@ -11,7 +12,8 @@
     (else #f)))
 ;;; Boundary: the caller admits role symbols before invoking this pure kernel.
 ;;; Invariant: permissions grant no source handle and publish no mutable state.
-(def (relational-role-head? role) => :boolean
+;; : (-> RelationRole Boolean)
+(def (relational-role-head? role)
   (case role
     ((input) #f)
     ((derived) #t)

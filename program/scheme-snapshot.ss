@@ -97,19 +97,19 @@
        (lambda () (gerbil-ascent-literal value))))
     (else (error "unsupported relational term" (.ref term 'kind)))))
 
-(def (relational-capture-atom atom) => :procedure
+(def (relational-capture-atom atom)
   (unless (eq? (.ref atom 'ascent-clause-kind) 'atom)
     (error "unsupported relational clause"))
   (let ((name (.ref atom 'relation))
         (terms (map relational-capture-term (.ref atom 'terms))))
     (lambda () (gerbil-ascent-atom name (map (lambda (build) (build)) terms)))))
 
-(def (relational-capture-clause clause) => :procedure
+(def (relational-capture-clause clause)
   (if (eq? (.ref clause 'ascent-clause-kind) 'atom)
     (relational-capture-atom clause)
     (let (copied (relational-copy-clause clause)) (lambda () copied))))
 
-(def (relational-capture-rule rule) => :procedure
+(def (relational-capture-rule rule)
   (let ((heads (map relational-capture-atom (.ref rule 'heads)))
         (body (map relational-capture-clause (.ref rule 'body)))
         (origin (relational-rule-origin rule)))

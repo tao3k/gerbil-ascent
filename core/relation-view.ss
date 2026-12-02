@@ -262,22 +262,21 @@
       ;; Both callers have already admitted the complete column schema.
       ;; Tiny cuts therefore need neither another schema comparison nor range scan.
 ;; BEGIN GENERATED LOOKUP ADMISSION
-      (def (visit-admitted-complete-key (columns :- :list) (key :- :list) (point :- :procedure)) => :boolean
-        (let* ((offset (- (vector-length routes) 2))
-               (endpoints (list-tail key offset)))
-          (for-each (lambda (block)
-            (with (((rectangle prefix left right) block))
-              (when (matches-prefix? key prefix)
-                ;; Return the candidate's stored values directly, without
-                ;; allocating selected singleton spines or product collectors.
-                (let ((a (captured-point-member routes left offset (car endpoints)))
-                      (b (captured-point-member routes right (+ offset 1) (cadr endpoints))))
-                  (when (and a b) (point prefix (car a) (car b))))))) (if small? blocks (selected columns key)))
-          #t))
-      (def (visit-complete-key columns key point) => :boolean
-        (if (and complete-columns (equal? columns complete-columns)
-                 (visit-admitted-complete-key columns key point))
-          #t #f))
+  (def (visit-admitted-complete-key columns key point)
+    (let* ((offset (- (vector-length routes) 2))
+           (endpoints (list-tail key offset)))
+      (for-each (lambda (block)
+        (with (((rectangle prefix left right) block))
+          (when (matches-prefix? key prefix)
+            ;; Return the candidate's stored values directly, without
+            ;; allocating selected singleton spines or product collectors.
+            (let ((a (captured-point-member routes left offset (car endpoints)))
+                  (b (captured-point-member routes right (+ offset 1) (cadr endpoints))))
+              (when (and a b) (point prefix (car a) (car b))))))) (if small? blocks (selected columns key)))
+      #t))
+  (def (visit-complete-key columns key point)
+    (and complete-columns (equal? columns complete-columns)
+       (visit-admitted-complete-key columns key point)))
 ;; END GENERATED LOOKUP ADMISSION
       ;; Intersect immutable descriptor plans with invocation-local list cursors.
       ;; Equal ordinals identify the same captured descriptor, not equal values
@@ -502,49 +501,49 @@
       ;; then expand each admitted product directly into one owned list builder.
       ;; No row callback or intermediate public tuple runs inside the product.
 ;; BEGIN GENERATED LOOKUP MATERIALIZATION
-      (def (materialize-selected columns key)
-        (defrule (with-product-collector collect! collect-product body ...)
-          (with-list-builder (collect!)
-            (def (collect-product prefix lefts rights _consume)
-              (match prefix
-                ([] (collect-rectangle-product a b lefts rights collect! (list a b)))
-                ([g] (collect-rectangle-product a b lefts rights collect! (list g a b)))
-                (else (collect-rectangle-product a b lefts rights collect! (append prefix (list a b))))))
-            body ...))
-        (defrule (materialize compact? group left right)
-          (with-product-collector collect! collect-product
-            ;; Select the publisher once from the captured schema; no match
-            ;; continuation is constructed for each emitted scalar pair.
-            (def collect-point
-              (and compact?
-                (if (= (vector-length routes) 2)
-                  (lambda (_prefix a b) (collect! (list a b)))
-                  (lambda (prefix a b) (collect! (list (car prefix) a b))))))
-            (unless (and compact? (visit-compact-bindings group left right #f collect-product collect-point))
-              (visit-products columns key #f #f collect-product))))
-        (cond
-          ;; Unindexed materialization uses the checked scanner and the same
-          ;; collector directly. No indexed predicate or publisher can apply.
-          ((not routes)
-           (validate-key! columns key)
-           (with-product-collector collect! collect-product
-             (for-each (lambda (block)
-               (visit-scan-rectangle-parts block columns key #f #f collect-product)) blocks)))
-          ((compact-query? columns)
-           (with-compact-bindings (- (vector-length routes) 2) columns key group left right
-             (if (and group (= (vector-length routes) 3)
-                      (not (hash-get (vector-ref routes 0) (car group)))) []
-               (materialize #t group left right)) []))
-          ((and complete-columns (equal? columns complete-columns))
-           (validate-key! columns key)
-           (with-list-builder (collect!)
-             (visit-admitted-complete-key columns key
-               (lambda (prefix left right)
-                 (match prefix
-                   ([] (collect! (list left right)))
-                   ([group] (collect! (list group left right)))
-                   (else (collect! (append prefix (list left right)))))))))
-          (else (validate-key! columns key) (materialize #f #f #f #f))))
+  (def (materialize-selected columns key)
+    (defrule (with-product-collector collect! collect-product body ...)
+      (with-list-builder (collect!)
+        (def (collect-product prefix lefts rights _consume)
+          (match prefix
+            ([] (collect-rectangle-product a b lefts rights collect! (list a b)))
+            ([g] (collect-rectangle-product a b lefts rights collect! (list g a b)))
+            (else (collect-rectangle-product a b lefts rights collect! (append prefix (list a b))))))
+        body ...))
+    (defrule (materialize compact? group left right)
+      (with-product-collector collect! collect-product
+        ;; Select the publisher once from the captured schema; no match
+        ;; continuation is constructed for each emitted scalar pair.
+        (def collect-point
+          (and compact?
+            (if (= (vector-length routes) 2)
+              (lambda (_prefix a b) (collect! (list a b)))
+              (lambda (prefix a b) (collect! (list (car prefix) a b))))))
+        (unless (and compact? (visit-compact-bindings group left right #f collect-product collect-point))
+          (visit-products columns key #f #f collect-product))))
+    (cond
+      ;; Unindexed materialization uses the checked scanner and the same
+      ;; collector directly. No indexed predicate or publisher can apply.
+      ((not routes)
+       (validate-key! columns key)
+       (with-product-collector collect! collect-product
+         (for-each (lambda (block)
+           (visit-scan-rectangle-parts block columns key #f #f collect-product)) blocks)))
+      ((compact-query? columns)
+       (with-compact-bindings (- (vector-length routes) 2) columns key group left right
+         (if (and group (= (vector-length routes) 3)
+                  (not (hash-get (vector-ref routes 0) (car group)))) []
+           (materialize #t group left right)) []))
+      ((and complete-columns (equal? columns complete-columns))
+       (validate-key! columns key)
+       (with-list-builder (collect!)
+         (visit-admitted-complete-key columns key
+           (lambda (prefix left right)
+             (match prefix
+               ([] (collect! (list left right)))
+               ([group] (collect! (list group left right)))
+               (else (collect! (append prefix (list left right)))))))))
+      (else (validate-key! columns key) (materialize #f #f #f #f))))
 ;; END GENERATED LOOKUP MATERIALIZATION
       (make-relation-view #f #f 0 'total count units
         (lambda (columns key consume)

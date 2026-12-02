@@ -354,10 +354,12 @@
             decoded)) row columns)) raw))))
 
 ;; BEGIN GENERATED ACTOR INTEGER ROWS
-(def (source-row-packet? (requested : :boolean) (actor : :boolean) (ready : :boolean)) => :boolean
-  (if (or ready (and requested (not actor))) #t #f))
+;; : (-> Boolean Boolean Boolean Boolean)
+(def (source-row-packet? requested actor ready)
+  (or ready (and requested (not actor))))
 
-(def (pack-integer-rows (rows : :list))
+;; : (-> Rows (Or False S64Vector))
+(def (pack-integer-rows rows)
   (and (pair? rows) (pair? (car rows))
        (let* ((width (length (car rows)))
               (count (length rows))
@@ -446,7 +448,7 @@
                #t))))))
 
 ;; BEGIN GENERATED PROJECTION ROWS
-(def (pack-projection-rows! (program :~ hash-table?) (requested : :boolean))
+(def (pack-projection-rows! program requested)
   ;; Only fresh private wire dictionaries enter here, after complete capture.
   (when requested
     (for-each
@@ -458,7 +460,7 @@
 ;; END GENERATED PROJECTION ROWS
 
 ;; BEGIN GENERATED INTEGER SOURCE PACKET
-(def (unpack-integer-source-rows (packet :~ s64vector?) (width : :fixnum) (limit : :real))
+(def (unpack-integer-source-rows packet width limit)
   (let (size (s64vector-length packet))
     (unless (>= size 2) (error "invalid native source row packet"))
     (let ((count (s64vector-ref packet 0)) (columns (s64vector-ref packet 1)))

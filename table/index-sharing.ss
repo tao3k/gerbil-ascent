@@ -211,7 +211,7 @@
 
 ;;; Lookup keys are proper tuples; compare fields with Scheme's full value
 ;;; equality without treating the tuple spine as an arbitrary cyclic graph.
-(def (key-sequence=? (left : :list) (right : :list)) => :boolean
+(def (key-sequence=? (left :- :list) (right :- :list)) => :boolean
   (if (if (null? left) (null? right)
         (and (pair? right) (equal? (car left) (car right))
              (key-sequence=? (cdr left) (cdr right))))
@@ -219,13 +219,13 @@
 ;;; Trie nodes retain either child maps or occurrence lists at full depth.
 ;;; Each occurrence has one increasing ordinal, so prefix traversal can restore
 ;;; exact relation order independently of hash traversal order and duplicates.
-(def (gerbil-ascent-shared-index-build (rows : :list) (columns : :list)) => shared-index
+(def (gerbil-ascent-shared-index-build (rows :- :list) (columns :- :list)) => shared-index
   (using (index (make-shared-index columns (make-hash-table) 0
                                    (make-hash-table test: key-sequence=? hash: equal?-hash) #f #f) :- shared-index)
     (gerbil-ascent-shared-index-extend! index (reverse rows))
     index))
 
-(def (gerbil-ascent-shared-index-extend! (index : shared-index) (rows : :list)) => shared-index
+(def (gerbil-ascent-shared-index-extend! (index :- shared-index) (rows :- :list)) => shared-index
   ;; Old result spines remain immutable. One successful batch invalidates all
   ;; aliases together; there is no shared mutable bucket between engine owners.
   (when (pair? rows)
@@ -237,7 +237,7 @@
            (projection (column-projection-for! index columns width))
            (writes (column-projection-writes projection))
            (frame (column-projection-frame projection)))
-      (def (insert! (node :~ hash-table?) (depth : :fixnum) row (ordinal : :integer))
+      (def (insert! node (depth :- :fixnum) row ordinal)
         (let (key (vector-ref frame depth))
           (if (= (+ depth 1) width)
             (hash-put! node key (cons (cons ordinal row) (or (hash-get node key) [])))
@@ -255,7 +255,7 @@
 ;;; Specialization depends on column identity, not row values. Empty batches
 ;;; never construct a projection. Borrowed columns can change: a detached
 ;;; snapshot guards reuse before gathering any row in the next nonempty batch.
-(def (column-projection-for! (index : shared-index) (columns : :list) (width : :fixnum))
+(def (column-projection-for! (index :- shared-index) (columns :- :list) (width :- :fixnum))
   (let (prior (shared-index-projection index))
     (if (and prior (same-columns? columns (column-projection-columns prior))) prior
       (let (fresh (make-column-projection (list->vector columns)
@@ -265,19 +265,18 @@
 
 ;;; Compare borrowed list metadata with a detached vector without allocating
 ;;; another column spine at each extension. Both length and order guard reuse.
-(def (same-columns? columns (snapshot : :vector)) => :boolean
-  (using (columns :- :list)
-    (if (let ((slot 0) (width (vector-length snapshot)))
-          (and (andmap (lambda (column)
-                         (and (< slot width)
-                              (let (matches? (equal? column (vector-ref snapshot slot)))
-                                (set! slot (+ slot 1)) matches?))) columns)
-               (= slot width)))
-      #t #f)))
+(def (same-columns? (columns :- :list) (snapshot :- :vector)) => :boolean
+  (if (let ((slot 0) (width (vector-length snapshot)))
+        (and (andmap (lambda (column)
+                       (and (< slot width)
+                            (let (matches? (equal? column (vector-ref snapshot slot)))
+                              (set! slot (+ slot 1)) matches?))) columns)
+             (= slot width)))
+    #t #f))
 
 ;;; No user callback runs between gather and insert. Sort private metadata,
 ;;; never source columns or rows; row values are read afresh for every insert.
-(def (column-writes (columns : :list))
+(def (column-writes (columns :- :list))
   ;; Every sorted pair and spine is private. Tail builders keep the column
   ;; projection from retaining additional construction continuations.
   (let gather ((remaining columns) (slot 0) (entries []))
@@ -291,7 +290,7 @@
       (gather (cdr remaining) (+ slot 1)
               (cons (cons (car remaining) slot) entries)))))
 
-(def (fill-column-frame! (row : :list) (writes : :list) (frame : :vector))
+(def (fill-column-frame! (row :- :list) (writes :- :list) (frame :- :vector))
   (unless (null? writes)
     (let* ((instruction (car writes))
            (selected (list-tail row (car instruction))))
@@ -300,7 +299,7 @@
 
 ;;; Resolve logical positions once, then reuse the insertion gather protocol.
 ;;; Validation completes before metadata publication; values enter only later.
-(def (compile-key-projection (logical : :list) (physical : :list))
+(def (compile-key-projection (logical :- :list) (physical :- :list))
   (let (width (length logical))
     ;; This private metadata scan runs once per cached plan, never per row.
     ;; Preserve the first occurrence without an ordinal hash or entry objects;
@@ -316,27 +315,25 @@
           (unless position (error "logical index is not a physical prefix" logical physical))
           (gather (cdr remaining) (- left 1) (cons position selected) (cons (car remaining) prefix)))))))
 
-(def (same-physical-prefix? physical (snapshot : :vector)) => :boolean
-  (using (physical :- :list)
-    (let ((remaining physical) (width (vector-length snapshot)))
-      (def (prefix? slot) => :boolean
-        (using (slot :- :fixnum)
-          (if (or (= slot width)
-                  (and (pair? remaining)
-                       (equal? (car remaining) (vector-ref snapshot slot))
-                       (begin (set! remaining (cdr remaining)) (prefix? (+ slot 1)))))
-            #t #f)))
-      (if (prefix? 0) #t #f))))
+(def (same-physical-prefix? (physical :- :list) (snapshot :- :vector)) => :boolean
+  (let ((remaining physical) (width (vector-length snapshot)))
+    (def (prefix? (slot :- :fixnum)) => :boolean
+      (if (or (= slot width)
+              (and (pair? remaining)
+                   (equal? (car remaining) (vector-ref snapshot slot))
+                   (begin (set! remaining (cdr remaining)) (prefix? (+ slot 1)))))
+        #t #f))
+    (if (prefix? 0) #t #f)))
 
 ;;; Metadata equality consumes natural ordinals, including large exact values.
 ;;; Keep hashing under Gerbil's existing structural hash contract.
-(def (column-sequence=? (left : :list) (right : :list)) => :boolean
+(def (column-sequence=? (left :- :list) (right :- :list)) => :boolean
   (if (if (null? left) (null? right)
         (and (pair? right) (= (car left) (car right))
              (column-sequence=? (cdr left) (cdr right))))
     #t #f))
 
-(def (project-lookup-key (index : shared-index) (logical : :list) (physical : :list) (key : :list))
+(def (project-lookup-key (index :- shared-index) (logical :- :list) (physical :- :list) (key :- :list))
   (let* ((plans (shared-index-key-plans index))
          (prior (and plans (hash-get plans logical)))
          (plan (if (and prior (same-physical-prefix? physical (key-projection-physical prior))) prior
@@ -355,7 +352,7 @@
 
 ;;; The only nonidentity two-column prefix is a swap. Express that algebraic
 ;;; shape directly, without admitting a cache or scratch frame for a tiny key.
-(def (adapt-lookup-key (index : shared-index) (logical : :list) (physical : :list) (key : :list))
+(def (adapt-lookup-key (index :- shared-index) (logical :- :list) (physical :- :list) (key :- :list))
   (match logical
     ([left right]
      (unless (and (pair? physical) (pair? (cdr physical))
@@ -379,12 +376,12 @@
 ;;     ;; => the current matching row bucket
 ;;     ```
 ;;   %
-(def (gerbil-ascent-shared-index-rows (index : shared-index) (columns : :list) (key : :list))
+(def (gerbil-ascent-shared-index-rows (index :- shared-index) (columns :- :list) (key :- :list))
   (let (physical (shared-index-columns index))
     (unless (= (length columns) (length key)) (error "shared index key arity mismatch"))
     ;; Evaluate logical terms before entering this adapter. Reordering values
     ;; must never reorder expression callbacks or cache their results.
-    (def (already-ordered? (logical : :list) (remaining : :list)) => :boolean
+    (def (already-ordered? (logical :- :list) (remaining :- :list)) => :boolean
       (if (or (null? logical)
               (and (pair? remaining) (= (car logical) (car remaining))
                    (already-ordered? (cdr logical) (cdr remaining))))
@@ -392,7 +389,7 @@
     ;; Thread one result tail through every branch. Only leaf bucket spines
     ;; are copied; ancestors never append an already collected subtree again.
     ;; Hash traversal order remains private: unique ordinals restore row order.
-    (def (collect (node :~ hash-table?) (remaining : :list) (tail : :list))
+    (def (collect node (remaining :- :list) (tail :- :list))
       (hash-fold
        (lambda (_ child records)
          (if (null? (cdr remaining)) (append child records)

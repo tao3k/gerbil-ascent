@@ -99,7 +99,7 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (certificate-for-each-while (proceed? : :procedure) (visit : :procedure) (items : :list)) => :boolean
+(def (certificate-for-each-while (proceed? : :procedure) (visit : :procedure) items) => :boolean
   (if (let (continuing? #t)
         (do ((remaining items (cdr remaining)))
             ((begin

@@ -36,8 +36,10 @@
   visit-admitted-rectangle-parts
   visit-rectangle-parts)
 
-(def (matches-key? row columns key)
-  (andmap (lambda (column value) (equal? (list-ref row column) value)) columns key))
+(def (matches-key? row columns key) => :boolean
+  (using ((row :- :list) (columns :- :list) (key :- :list))
+    (if (andmap (lambda (column value) (equal? (list-ref row column) value)) columns key)
+      #t #f)))
 ;; A query owns its relative offsets; each row owns its traversal cursor.
 ;; Preserve condition order, including duplicate columns and short-circuiting.
 ;; Unordered or malformed selectors retain the general list-ref protocol.
@@ -51,29 +53,31 @@
                   (let (offset (- column previous))
                     (set! previous column)
                     offset)) columns)))))
-(def (matches-offset-key? row offsets key)
-  (or (null? offsets)
-      (let (rest (list-tail row (car offsets)))
-        (and (equal? (list-ref rest 0) (car key))
-             (matches-offset-key? rest (cdr offsets) (cdr key))))))
-(def (compile-explicit-key-match columns key)
+(def (matches-offset-key? row offsets key) => :boolean
+  (using ((row :- :list) (offsets :- :list) (key :- :list))
+    (if (or (null? offsets)
+            (let (rest (list-tail row (car offsets)))
+              (and (equal? (list-ref rest 0) (car key))
+                   (matches-offset-key? rest (cdr offsets) (cdr key)))))
+      #t #f)))
+(def (compile-explicit-key-match columns key) => :procedure
   (let (offsets (ordered-key-offsets columns key))
     (if offsets
       (cut matches-offset-key? <> offsets key)
       (cut matches-key? <> columns key))))
 ;; Compare without allocating a temporary prefix or importing a prelude binding.
-(def (matches-prefix? row prefix)
-  (or (null? prefix)
-      (and (pair? row) (equal? (car row) (car prefix))
-           (matches-prefix? (cdr row) (cdr prefix)))))
-;; : (-> Rows Natural FrozenView)
-(def (gerbil-ascent-explicit-view rows count)
+(def (matches-prefix? row prefix) => :boolean
+  (using ((row :- :list) (prefix :- :list))
+    (if (or (null? prefix)
+            (and (pair? row) (equal? (car row) (car prefix))
+                 (matches-prefix? (cdr row) (cdr prefix))))
+      #t #f)))
+(def (gerbil-ascent-explicit-view (rows : :list) (count : :fixnum)) => relation-view
   (gerbil-ascent-lazy-explicit-view
     (map (lambda (row) (map values row)) rows) count))
 ;; Persistent engine rows are borrowed read-only; every emitted row spine is
 ;; detached. Count observation never forces the ordering promise.
-;; : (-> (Or Rows (Promise Rows)) Natural FrozenView)
-(def (gerbil-ascent-lazy-explicit-view snapshot count)
+(def (gerbil-ascent-lazy-explicit-view snapshot (count : :fixnum)) => relation-view
   (def (rows) (if (promise? snapshot) (force snapshot) snapshot))
   (make-relation-view #f #f 0 'total count count
     (lambda (columns key consume)
@@ -81,8 +85,7 @@
         (for-each (lambda (row) (when (matches? row) (consume (map values row)))) (rows))))
     (lambda (row) (and (member row (rows)) #t)) #f #f))
 ;; The caller establishes disjoint facts; this is not a general Set union.
-;; : (-> FrozenView FrozenView FrozenView)
-(def (gerbil-ascent-view-union left right)
+(def (gerbil-ascent-view-union (left : relation-view) (right : relation-view)) => relation-view
   (make-relation-view #f #f 0 'delta
     (+ (relation-view-count left) (relation-view-count right))
     (+ (relation-view-units left) (relation-view-units right))
@@ -134,9 +137,10 @@
         (make-part-visitors
           (lambda (columns key consume) (parts columns key consume #f))
           (and admitted? (lambda (columns key consume) (parts columns key consume #t)))))))
-;; : (-> Value Natural Columns Key Boolean)
-(def (matches-coordinate? value coordinate columns key)
-  (andmap (lambda (column selected) (or (not (= column coordinate)) (equal? value selected))) columns key))
+(def (matches-coordinate? value (coordinate : :fixnum) columns key) => :boolean
+  (using ((columns :- :list) (key :- :list))
+    (if (andmap (lambda (column selected) (or (not (= column coordinate)) (equal? value selected))) columns key)
+      #t #f)))
 ;; : (-> Members Natural Columns Key Members)
 (def (captured-member query members coordinate value)
   (if (not (rectangle-query? query))

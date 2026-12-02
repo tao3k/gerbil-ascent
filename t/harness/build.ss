@@ -3,6 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Build only. Upstream Gerbil owns test discovery and execution.
 (import (only-in :gerbil/compiler compile-exe execute-pending-compile-jobs!)
+        (only-in :gerbil/expander __module-registry expander-context-id)
         (only-in :std/make make)
         :std/iter
         (only-in :std/list/list delete-duplicates/hash)
@@ -105,8 +106,31 @@
           (displayln "BUILD-TEST-LIBRARY-PHASE source-context-reuse wall-seconds="
                      (build-elapsed reused)))
         (let* ((projection-started (current-jiffy))
-               (closure (package-library-spec (current-directory) 'gerbil-ascent
-                          (map (cut path-default-extension <> ".ss") roots))))
+               (root-files (map (cut path-default-extension <> ".ss") roots))
+               (closure
+                (if source-suites?
+                  (let ((seen-closure (make-hash-table))
+                        (acc '()))
+                    (for-each
+                      (lambda (root-file)
+                        (let ((part (package-library-spec (current-directory) 'gerbil-ascent (list root-file))))
+                          (for-each
+                            (lambda (mod)
+                              (unless (hash-key? seen-closure mod)
+                                (hash-put! seen-closure mod #t)
+                                (set! acc (cons mod acc))))
+                            part))
+                        ;; Evict disposable source-only *-test.ss AST contexts so
+                        ;; projecting 180+ suites stays well within the 3G heap fence.
+                        (when (and (member root-file tests) (string-suffix? "-test.ss" root-file))
+                          (let* ((full (path-expand root-file (current-directory)))
+                                 (ctx (hash-get __module-registry full)))
+                            (hash-remove! __module-registry full)
+                            (when ctx
+                              (hash-remove! __module-registry (expander-context-id ctx))))))
+                      root-files)
+                    (reverse acc))
+                  (package-library-spec (current-directory) 'gerbil-ascent root-files))))
           (set! modules
             (delete-duplicates/hash
               (append modules

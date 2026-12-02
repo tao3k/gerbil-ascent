@@ -253,7 +253,7 @@ performance-storage-batch: prepare-test-library
 
 # Paired compiled curried index build, extension and prefix/full reads.
 performance-index-sharing: prepare-test-library
-    {{ test_library_environment }} {{ gxi_command }} {{ gerbil_test_runtime_options }} t/performance/run.ss index-sharing "{{ package_library }}"
+    {{ test_library_environment }} {{ gxi_command }} -:max-heap=2G,debug=q t/performance/run.ss index-sharing "{{ package_library }}"
 
 # Paired compiled engine-owned physical index entries and complete indexed solves.
 performance-index-entry: prepare-test-library

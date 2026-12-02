@@ -8,7 +8,7 @@
         (only-in :clan/poo/object .ref)
         (only-in :clan/poo/type validate)
         (only-in "types.ss" GerbilAscentFragmentContract))
-(export relational-export relational-prepare-query relational-prepare-queries relational-query relational-query-name relational-program-query
+(export relational-solution relational-program-solution relational-export relational-prepare-query relational-prepare-queries relational-query relational-query-name relational-program-query
         make-relational-solution make-relational-program-solution
         relational-program-solution-with-provenance relational-program-solution-result)
 
@@ -16,16 +16,17 @@
 (defstruct relational-program-solution (result))
 (defstruct (choice-program-solution relational-program-solution) (provenance) final: #t)
 
-(def (relational-program-solution-with-provenance solution provenance)
+(def (relational-program-solution-with-provenance (solution : relational-program-solution)
+                                                  (provenance : :procedure)) => choice-program-solution
   (make-choice-program-solution
    (gerbil-ascent-materialize-result (relational-program-solution-result solution)) provenance))
 
-(def (copy-query-rows rows)
+(def (copy-query-rows (rows : :list))
   (map (lambda (row) (map identity row)) rows))
 
 ;;; Completed results own their relation snapshots. Public queries copy the
 ;;; row spines so a caller cannot mutate a later query through an old answer.
-(def (relational-result-rows result name)
+(def (relational-result-rows result (name : :symbol))
   (unless (.ref result 'finished)
     (error "relational query requires a completed result"))
   (copy-query-rows ((.ref result 'rows-of) name)))
@@ -39,13 +40,13 @@
 (def (checked-solution-result solution)
   (unless (relational-solution? solution)
     (error "relational query requires a solved value" solution))
-  (let (result (relational-solution-result solution))
-    (unless (.ref result 'finished)
-      (error "relational query requires a completed result"))
-    result))
+  (using (solution :- relational-solution)
+    (let (result (relational-solution-result solution))
+      (unless (.ref result 'finished)
+        (error "relational query requires a completed result"))
+      result)))
 
 ;; relational-prepare-query
-;;   : (-> Fragment Symbol (-> RelationalSolution Rows))
 ;;   | doc m%
 ;;       Resolve one exported handle before repeated completed-snapshot reads.
 ;;       The retained function copies rows for its supplied solution, never a
@@ -57,14 +58,13 @@
 ;;       (read-edge completed-solution)
 ;;       ```
 ;;     %
-(def (relational-prepare-query fragment label)
+(def (relational-prepare-query fragment label) => :procedure
   (let (name (relational-export fragment label))
     (lambda (solution)
       (let (rows-of (.ref (checked-solution-result solution) 'rows-of))
         (copy-query-rows (rows-of name))))))
 
 ;; relational-prepare-queries
-;;   : (-> Fragment (List Symbol) (-> RelationalSolution (List Rows)))
 ;;   | doc m%
 ;;       Prepare an ordered public view without reading any result. Each call
 ;;       observes one completed solution; duplicate requests return detached
@@ -76,7 +76,7 @@
 ;;       (read-view completed-solution)
 ;;       ```
 ;;     %
-(def (relational-prepare-queries fragment labels)
+(def (relational-prepare-queries fragment labels) => :procedure
   (unless (and (list? labels) (andmap symbol? labels))
     (error "relational query view requires exported labels" labels))
   (validate GerbilAscentFragmentContract fragment)

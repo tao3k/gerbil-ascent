@@ -1,8 +1,9 @@
 ;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Frozen view values and invocation-local traversal protocols.
 (import (only-in :std/list/list-builder with-list-builder))
-(export
+(export part-visitors row-stream
   (struct-out relation-view)
   (struct-out part-visitors)
   make-ordered-binary-visitors
@@ -51,21 +52,15 @@
 (defstruct rectangle-route (routes))
 (defstruct (rectangle-query rectangle-route) (axes bindings scan?) final: #t)
 (defstruct rectangle-selection (ordinal block members) final: #t)
-;; : (-> FrozenView Symbol SourceGeneration Natural Symbol FrozenView)
-(def (gerbil-ascent-view-bind view identity generation revision lane)
-  (let (count (relation-view-count view))
-    (using (view :- relation-view)
-      (make-relation-view identity generation revision lane count
-        view.units view.visit view.contains view.export view.parts))))
+(def (gerbil-ascent-view-bind (view : relation-view) identity generation (revision : :integer) (lane : :symbol)) => relation-view
+  (make-relation-view identity generation revision lane view.count
+    view.units view.visit view.contains view.export view.parts))
 ;; Private ordered export can replay a frozen injection cut without a tuple cache.
-(def (gerbil-ascent-view-with-export view export)
-  (let (identity (relation-view-identity view))
-    (using (view :- relation-view)
-      (make-relation-view identity view.generation
-        view.revision view.lane view.count
-        view.units view.visit view.contains export view.parts))))
-;; : (-> RowVisitor (Or Rows FrozenView RowStream) Void)
-(def (gerbil-ascent-for-each-row consume rows)
+(def (gerbil-ascent-view-with-export (view : relation-view) export) => relation-view
+  (make-relation-view view.identity view.generation
+    view.revision view.lane view.count
+    view.units view.visit view.contains export view.parts))
+(def (gerbil-ascent-for-each-row (consume : :procedure) rows)
   (cond ((relation-view? rows)
          (let (visit (using (rows :- relation-view) rows.visit))
            (visit [] [] consume)))
@@ -74,41 +69,42 @@
            (let (visit (relation-view-visit rows.view))
              (visit rows.columns rows.key consume))))
         (else (for-each consume rows))))
-;; : (-> RowPredicate (Or Rows FrozenView RowStream) Boolean)
-(def (gerbil-ascent-any-row? predicate rows) => :boolean
+(def (gerbil-ascent-any-row? (predicate : :procedure) rows) => :boolean
   (if (call/cc (lambda (done)
         (gerbil-ascent-for-each-row (lambda (row) (when (predicate row) (done #t))) rows) #f))
     #t #f))
-;; : (-> (Or Rows FrozenView) Natural)
 (def (gerbil-ascent-row-count rows)
-  (if (relation-view? rows) (using (rows :- relation-view) rows.count) (length rows)))
-;; : (-> FrozenView Columns Key (Or FrozenView RowStream))
-(def (gerbil-ascent-view-select view columns key)
+  (if (relation-view? rows)
+    (using (rows :- relation-view) rows.count)
+    (using (rows :- :list) (length rows))))
+(def (gerbil-ascent-view-select (view : relation-view) columns key)
   (if (and (null? columns) (null? key)) view
     (make-row-stream view columns key)))
 ;; Compiled consumers bind fields directly; no temporary Cartesian row is built.
-;; : (-> RowSource Boolean)
 (def (gerbil-ascent-row-parts? rows) => :boolean
-  (and (cond ((relation-view? rows) (using (rows :- relation-view) rows.parts))
-             ((row-stream? rows) (relation-view-parts (using (rows :- row-stream) rows.view)))
-             (else #f)) #t))
+  (if (cond ((relation-view? rows) (using (rows :- relation-view) rows.parts))
+            ((row-stream? rows) (relation-view-parts (using (rows :- row-stream) rows.view)))
+            (else #f))
+    #t #f))
 ;; Checked custom visitors do not establish exact canonical key selection.
 ;; A mixed union retains that distinction through arbitrarily nested cuts.
 (def (gerbil-ascent-admitted-row-parts? view) => :boolean
-  (and (relation-view? view)
-       (let (parts (using (view :- relation-view) view.parts))
-         (and (part-visitors? parts) (part-visitors-admitted parts) #t))))
+  (if (and (relation-view? view)
+           (let (parts (using (view :- relation-view) view.parts))
+             (and (part-visitors? parts) (part-visitors-admitted parts))))
+    #t #f))
 ;; Replacing the list exporter can change delivery order independently of
 ;; the field traversal. Bind the certificate to the original procedure.
 (def (gerbil-ascent-ordered-binary-row-parts? view) => :boolean
-  (and (relation-view? view)
-       (using (view :- relation-view)
-         (let ((parts view.parts)
-               (export view.export))
-           (and (ordered-binary-visitors? parts)
-                (procedure? export)
-                (eq? (ordered-binary-visitors-exporter parts) export))))))
-(def (gerbil-ascent-ordered-binary-pages view receive)
+  (if (and (relation-view? view)
+           (using (view :- relation-view)
+             (let ((parts view.parts)
+                   (export view.export))
+               (and (ordered-binary-visitors? parts)
+                    (procedure? export)
+                    (eq? (ordered-binary-visitors-exporter parts) export)))))
+    #t #f))
+(def (gerbil-ascent-ordered-binary-pages view (receive : :procedure))
   (and (relation-view? view)
        (using (view :- relation-view)
          (let (parts view.parts)
@@ -119,38 +115,40 @@
 ;; Only a copier with the current export order may commit to a destination.
 (def (gerbil-ascent-ordered-binary-copy! view)
   (and (gerbil-ascent-ordered-binary-row-parts? view)
-       (let (parts (relation-view-parts view))
-         (and (packed-binary-visitors? parts) (packed-binary-visitors-copy parts)))))
-(def (gerbil-ascent-binary-destination-end destination start count)
+       (using (view :- relation-view)
+         (let (parts view.parts)
+           (and (packed-binary-visitors? parts)
+                (using (parts :- packed-binary-visitors) parts.copy))))))
+(def (gerbil-ascent-binary-destination-end destination start (count : :integer))
   (unless (and (s64vector? destination) (fixnum? start) (fx>= start 0))
     (error "ASCENT invalid integer reply destination" start))
-  (let (end (+ start (* 2 count)))
-    (unless (<= end (s64vector-length destination))
-      (error "ASCENT integer reply exceeds buffer capacity"))
-    end))
+  (using (start :- :fixnum)
+    (let (end (+ start (* 2 count)))
+      (unless (<= end (s64vector-length destination))
+        (error "ASCENT integer reply exceeds buffer capacity"))
+      end)))
 
-;; : (-> PartVisitor RowSource Void)
-(def (gerbil-ascent-for-each-row-parts consume rows)
-  (if (relation-view? rows) (gerbil-ascent-visit-view-parts! rows [] [] consume)
-    (gerbil-ascent-visit-view-parts! (row-stream-view rows)
-      (row-stream-columns rows) (row-stream-key rows) consume)))
+(def (gerbil-ascent-for-each-row-parts (consume : :procedure) rows)
+  (if (relation-view? rows)
+    (gerbil-ascent-visit-view-parts! rows [] [] consume)
+    (using (rows : row-stream)
+      (gerbil-ascent-visit-view-parts! rows.view rows.columns rows.key consume))))
 ;; Synchronous indexed consumers own traversal. Custom parts retain the
 ;; checked three-argument protocol; built-in visitors carry admission separately.
-;; : (-> FrozenView Columns Key PartVisitor Void)
-(def (gerbil-ascent-visit-view-parts! view columns key consume)
-  (let (parts (relation-view-parts view))
-    ((if (part-visitors? parts) (part-visitors-checked parts) parts) columns key consume)))
+(def (gerbil-ascent-visit-view-parts! (view : relation-view) columns key (consume : :procedure))
+  (let (parts view.parts)
+    ((if (part-visitors? parts) (using (parts :- part-visitors) parts.checked) parts)
+     columns key consume)))
 ;; Only the canonical compiled index owner supplies admitted columns and keys.
-;; : (-> BuiltinView AdmittedColumns AdmittedKey PartVisitor Void)
-(def (gerbil-ascent-visit-admitted-view-parts! view columns key consume)
+(def (gerbil-ascent-visit-admitted-view-parts! view (columns : :list) (key : :list) (consume : :procedure))
   (unless (gerbil-ascent-admitted-row-parts? view)
     (error "ASCENT view lacks admitted parts"))
-  ((part-visitors-admitted (relation-view-parts view)) columns key consume))
-;; : (-> FrozenView Row Boolean)
-(def (gerbil-ascent-view-contains? view row)
-  ((relation-view-contains view) row))
-;; : (-> FrozenView Rows)
-(def (materialize-rows visit)
+  (using (view :- relation-view)
+    ((part-visitors-admitted view.parts) columns key consume)))
+(def (gerbil-ascent-view-contains? (view : relation-view) (row : :list)) => :boolean
+  (let (contains view.contains)
+    (if (contains row) #t #f)))
+(def (materialize-rows (visit : :procedure))
   ;; The invocation owns only this outer spine. Visitors control tuple
   ;; construction; frozen member and journal spines are never reversed.
   (with-list-builder (collect!)
@@ -160,12 +158,16 @@
 (def gerbil-ascent-view-rows
   (case-lambda
     ((view)
-     (if (relation-view-export view)
-       ((relation-view-export view))
-       (materialize-rows (cut (relation-view-visit view) [] [] <>))))
+     (using (view : relation-view)
+       (if view.export
+         (let (export view.export) (export))
+         (let (visit view.visit)
+           (materialize-rows (cut visit [] [] <>))))))
     ((view columns key)
-     (let (parts (relation-view-parts view))
-       (if (rectangle-visitors? parts)
-         ((rectangle-visitors-materialize parts) columns key)
-         (materialize-rows (cut (relation-view-visit view) columns key <>)))))))
-;; : (-> Row Columns Key Boolean)
+     (using (view : relation-view)
+       (let (parts view.parts)
+         (if (rectangle-visitors? parts)
+           (let (materialize (using (parts :- rectangle-visitors) parts.materialize))
+             (materialize columns key))
+           (let (visit view.visit)
+             (materialize-rows (cut visit columns key <>)))))))))

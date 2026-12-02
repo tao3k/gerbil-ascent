@@ -16,9 +16,7 @@
 ;;; succeeds; failed preparation/evaluation leaves this recovery log untouched.
 (defstruct source-state (originals additions overrides snapshot) final: #t)
 
-;; : (forall (p r) (-> p [r] SourceState))
-;; : (-> Program RelationList SourceState)
-(def (gerbil-ascent-source-state program relations)
+(def (gerbil-ascent-source-state program (relations : :list)) => source-state
   (let* ((originals (list->vector
                      (map (lambda (relation) (.ref relation 'rows))
                           relations)))
@@ -26,16 +24,12 @@
     (make-source-state originals (make-vector count []) (make-vector count #f)
                        (gerbil-ascent-source-snapshot program))))
 
-;; : (forall (r) (-> SourceState Natural [r]))
-;; : (-> SourceState Natural Rows)
-(def (gerbil-ascent-source-state-rows (state :- source-state) index)
+(def (gerbil-ascent-source-state-rows (state :- source-state) (index : :fixnum))
   (or (vector-ref state.overrides index)
       (gerbil-ascent-source-log-rows (vector-ref state.originals index)
                                     (vector-ref state.additions index))))
 
-;; : (forall (r) (-> SourceState Natural [r] SourceSnapshot))
-;; : (-> SourceState Natural Rows SourceSnapshot)
-(def (gerbil-ascent-prepare-source-replacement (state :- source-state) index rows)
+(def (gerbil-ascent-prepare-source-replacement (state :- source-state) (index : :fixnum) (rows : :list))
   (let (logs (make-vector (vector-length state.originals)))
     (for (position (in-range (vector-length logs)))
       (vector-set! logs position
@@ -48,9 +42,7 @@
 
 ;;; No user callbacks at commit. Evaluation and source budget admission belong
 ;;; to the caller and must finish before adopting a cut or retiring its log.
-;; : (forall (r) (-> SourceState Natural [r] SourceSnapshot Void))
-;; : (-> SourceState Natural Rows SourceSnapshot Void)
-(def (gerbil-ascent-commit-source-replacement! (state :- source-state) index rows cut)
+(def (gerbil-ascent-commit-source-replacement! (state :- source-state) (index : :fixnum) (rows : :list) cut)
   (set! state.snapshot cut)
   (vector-set! state.overrides index rows)
   (vector-set! state.additions index []))

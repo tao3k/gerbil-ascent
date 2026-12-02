@@ -18,7 +18,7 @@
         (only-in "expression-plan.ss" gerbil-ascent-compile-frame-call gerbil-ascent-compile-frame-sequence
                  gerbil-ascent-compile-input-guard)
         (only-in "rule-bindings.ss" gerbil-ascent-expression-value gerbil-ascent-head-row gerbil-ascent-call-with-bindings))
-(export gerbil-ascent-prepare-rule-activations gerbil-ascent-positive-plan gerbil-ascent-compile-positive-plan gerbil-ascent-run-positive-plan!
+(export native-plan-cost static-prefix-cache static-prefix-entry prefix-lane native-prefix-state gerbil-ascent-prepare-rule-activations gerbil-ascent-positive-plan gerbil-ascent-compile-positive-plan gerbil-ascent-run-positive-plan!
         gerbil-ascent-positive-plan-with-outputs gerbil-ascent-pure-positive-plan?
         make-compiled-provider-packet
         make-positive-prefix-state make-positive-prefix-cut current-positive-prefix-budget
@@ -47,16 +47,18 @@
 ;;; Diagnostic values are detached on read; no callback observes a live frame.
 (def (positive-plan-cost-visits cost)
   (unless (native-plan-cost? cost) (error "invalid native visit snapshot"))
-  (def (copy value)
-    (cond ((pair? value) (cons (copy (car value)) (copy (cdr value))))
-          ((vector? value) (list->vector (map copy (vector->list value))))
-          (else value)))
-  (alet (visits (native-plan-cost-visits cost)) (map copy (reverse visits))))
+  (using (cost :- native-plan-cost)
+    (def (copy value)
+      (cond ((pair? value) (cons (copy (car value)) (copy (cdr value))))
+            ((vector? value) (list->vector (map copy (vector->list value))))
+            (else value)))
+    (alet (visits cost.visits) (map copy (reverse visits)))))
 (def (positive-plan-cost-begin! cost)
   (when cost
-    (when (native-plan-cost-started? cost)
-      (error "native plan cost collector already belongs to a solve"))
-    (native-plan-cost-started?-set! cost #t)))
+    (using (cost : native-plan-cost)
+      (when cost.started?
+        (error "native plan cost collector already belongs to a solve"))
+      (set! cost.started? #t))))
 (def current-positive-plan-cost (make-parameter #f))
 ;; The private retained choice measurement aggregates matcher events across
 ;; successive completed cuts. Fresh-solve admission remains separate.
@@ -70,16 +72,18 @@
 (def current-static-prefix-single-delta (make-parameter #f))
 (defstruct static-prefix-bucket (rows index charge) final: #t)
 
-(def (make-bounded-static-prefix-cache sources budget)
+(def (make-bounded-static-prefix-cache sources (budget : :integer)) => static-prefix-cache
   (make-static-prefix-cache sources (make-hash-table-eq) budget))
 (def (call-with-positive-plan-cost cost thunk)
   (unless (and (native-plan-cost? cost) (procedure? thunk))
     (error "invalid native positive-plan cost collector"))
-  (parameterize ((current-positive-plan-cost cost)) (thunk)))
+  (using ((cost :- native-plan-cost) (thunk :- :procedure))
+    (parameterize ((current-positive-plan-cost cost)) (thunk))))
 (def (cost-add! cost index (amount 1))
   (when cost
-    (let (counts (native-plan-cost-counts cost))
-      (vector-set! counts index (+ amount (vector-ref counts index))))))
+    (using ((cost :- native-plan-cost) (index :- :fixnum) (amount :- :fixnum))
+      (let (counts cost.counts)
+        (vector-set! counts index (+ amount (vector-ref counts index)))))))
 (def (positive-plan-cost-admit! cost) (cost-add! cost 4))
 (def (positive-plan-cost-index! kind (rows []))
   (alet (cost (current-positive-plan-cost))
@@ -101,23 +105,24 @@
       (else (error "invalid native index cost event" kind)))))
 (def (positive-plan-cost-snapshot cost)
   (unless (native-plan-cost? cost) (error "invalid native cost snapshot"))
-  (map (lambda (name index)
-         (cons name (if (and (<= 5 index 13) (not (native-plan-cost-prefixes cost)))
-                      #f (vector-ref (native-plan-cost-counts cost) index))))
-       '(candidate-rows partial-matches complete-witnesses head-proposals
-         admitted-rows repeated-prefixes repeated-candidate-visits
-         same-plan-prefix-revisits cross-plan-prefix-revisits
-         same-plan-candidate-revisits cross-plan-candidate-revisits
-         repeated-complete-witnesses same-plan-complete-revisits cross-plan-complete-revisits
-         index-build-input-rows index-extend-input-rows physical-index-probes old-membership-input-rows
-         empty-cell-tests empty-key-comparisons empty-cell-hits empty-cell-writes empty-cell-entries
-         empty-version-comparisons empty-field-stores
-         prefix-state-tests prefix-build-input-rows prefix-slot-stores prefix-state-replays prefix-slot-restores old-tail-hits
-         index-builds single-delta-probes single-delta-build-rows single-delta-prefix-visits
-         single-delta-cut-rechecks)
-       (iota 36)))
-(def (cost-prefix! cost kind index signature rows owner)
-  (alet (seen (native-plan-cost-prefixes cost))
+  (using (cost :- native-plan-cost)
+    (map (lambda (name index)
+           (cons name (if (and (<= 5 index 13) (not cost.prefixes))
+                        #f (vector-ref cost.counts index))))
+         '(candidate-rows partial-matches complete-witnesses head-proposals
+           admitted-rows repeated-prefixes repeated-candidate-visits
+           same-plan-prefix-revisits cross-plan-prefix-revisits
+           same-plan-candidate-revisits cross-plan-candidate-revisits
+           repeated-complete-witnesses same-plan-complete-revisits cross-plan-complete-revisits
+           index-build-input-rows index-extend-input-rows physical-index-probes old-membership-input-rows
+           empty-cell-tests empty-key-comparisons empty-cell-hits empty-cell-writes empty-cell-entries
+           empty-version-comparisons empty-field-stores
+           prefix-state-tests prefix-build-input-rows prefix-slot-stores prefix-state-replays prefix-slot-restores old-tail-hits
+           index-builds single-delta-probes single-delta-build-rows single-delta-prefix-visits
+           single-delta-cut-rechecks)
+         (iota 36))))
+(def (cost-prefix! (cost :- native-plan-cost) (kind :- :symbol) (index :- :fixnum) (signature :- :list) (rows :- :list) owner)
+  (alet (seen cost.prefixes)
     (let* ((key (list kind signature rows))
            (owners (hash-get seen key))
            (repeat (and owners (if (hash-get owners owner) 'same-plan 'cross-plan))))
@@ -135,18 +140,18 @@
       repeat)))
 
 (def (emit-parts-heads! heads frame emit-row! (cost #f))
-  (unless (null? heads)
-    (let (head (car heads))
-      (cost-add! cost 3)
-      (emit-row! (vector-ref head 0)
-        (if (> (vector-length head) 2) ((vector-ref head 2) frame)
-            (map (lambda (term) (term-value term frame)) (vector-ref head 1)))))
-    (emit-parts-heads! (cdr heads) frame emit-row! cost)))
+  (using ((heads :- :list) (frame :- :vector) (emit-row! :- :procedure))
+    (unless (null? heads)
+      (let (head (car heads))
+        (cost-add! cost 3)
+        (emit-row! (vector-ref head 0)
+          (if (> (vector-length head) 2) ((vector-ref head 2) frame)
+              (map (lambda (term) (term-value term frame)) (vector-ref head 1)))))
+      (emit-parts-heads! (cdr heads) frame emit-row! cost))))
 
 ;;; The engine supplies row/index access and the authoritative output admission
 ;;; function. This runner changes binding representation, not fact admission.
 ;; gerbil-ascent-run-positive-plan!
-;;   : (-> PositivePlan Frame Integer RowsAccess EmitRow Void)
 ;;   | doc m%
 ;;       Execute one positive traversal using the engine-local reusable frame. The engine supplies index access and output admission.
 ;;
@@ -168,12 +173,12 @@
   (make-parameter 0 (lambda (value)
     (unless (and (exact-integer? value) (>= value 0))
       (error "invalid prefix retention budget" value)) value)))
-(def (positive-prefix-state-used state) (native-prefix-state-used state))
-(def (positive-prefix-state-node-count state) (vector-length (native-prefix-state-nodes state)))
+(def (positive-prefix-state-used (state : native-prefix-state)) state.used)
+(def (positive-prefix-state-node-count (state : native-prefix-state)) (vector-length state.nodes))
 
 ;;; A later occurrence of a variable introduced by this atom reads the local
 ;;; write. Only reads preceding a write to the same slot depend on the caller.
-(def (prefix-incoming-slots terms)
+(def (prefix-incoming-slots (terms :- :list))
   (match terms
     ([] [])
     ([[kind . slot] . rest]
@@ -183,60 +188,65 @@
          ((fresh) (filter (lambda (read) (not (= read slot))) reads))
          (else reads))))))
 
-(def (prefix-key frame reads)
+(def (prefix-key (frame :- :vector) (reads :- :list))
   (match reads
     ([] [])
     ([slot] (vector-ref frame slot))
     (else (map (lambda (slot) (vector-ref frame slot)) reads))))
 
 ;;; Intentional raw data record: engine-private native-prefix-state fields hold membership and path lookup tables; they do not implement a public object protocol.
-(def (make-positive-prefix-state plans cut budget)
+(def (make-positive-prefix-state plans cut budget) => native-prefix-state
   (unless (and (list? plans) (procedure? cut) (exact-integer? budget) (>= budget 0))
     (error "invalid prefix DAG construction"))
-  (let ((paths (make-hash-table-eq)) (interned (make-hash-table)) (nodes []))
-    (for-each (lambda (plan)
-      (unless (and (gerbil-ascent-pure-positive-plan? plan)
-                   (gerbil-ascent-positive-certificate?
-                    (map (lambda (head) (vector-ref head 0)) (vector-ref plan 0))
-                    (map (lambda (action) (vector 'atom (vector-ref action 0))) (vector-ref plan 1)) plan))
-        (error "prefix DAG requires an independently checked positive plan"))
-      (let ((parent -1) (depth 0) (path []))
-        (for-each (lambda (action)
-          (set! depth (+ depth 1))
-          (let* ((atom (vector-ref action 0))
-                 (terms (vector-ref action 1))
-                 (key (list parent (vector-ref atom 0) terms
-                            (vector-ref atom 2) (vector-ref action 2)))
-                 (node (or (hash-get interned key)
-                           (let* ((fresh (filter-map (lambda (term)
-                                                      (and (eq? (car term) 'fresh) (cdr term))) terms))
-                                  (node (make-prefix-node (length nodes) action
-                                          (prefix-incoming-slots terms) fresh 0)))
-                             (hash-put! interned key node) (set! nodes (cons node nodes)) node))))
-            (prefix-node-uses-set! node (+ (prefix-node-uses node) (- (vector-ref plan 4) depth)))
-            (set! parent (prefix-node-id node)) (set! path (cons node path)))) (vector-ref plan 1))
-        (hash-put! paths plan (list->vector (reverse path))))) plans)
-    (let (ordered (list->vector (reverse nodes)))
-      (make-native-prefix-state paths ordered
-        (vector-map (lambda (_) (make-prefix-lane #f #f (make-hash-table) 0)) ordered)
-        cut budget 0))))
+  (using ((plans :- :list) (cut :- :procedure) (budget :- :integer))
+    (let ((paths (make-hash-table-eq)) (interned (make-hash-table)) (nodes []))
+      (for-each (lambda (plan)
+        (unless (and (gerbil-ascent-pure-positive-plan? plan)
+                     (gerbil-ascent-positive-certificate?
+                      (map (lambda (head) (vector-ref head 0)) (vector-ref plan 0))
+                      (map (lambda (action) (vector 'atom (vector-ref action 0))) (vector-ref plan 1)) plan))
+          (error "prefix DAG requires an independently checked positive plan"))
+        (let ((parent -1) (depth 0) (path []))
+          (for-each (lambda (action)
+            (set! depth (+ depth 1))
+            (let* ((atom (vector-ref action 0))
+                   (terms (vector-ref action 1))
+                   (key (list parent (vector-ref atom 0) terms
+                              (vector-ref atom 2) (vector-ref action 2)))
+                   (node (or (hash-get interned key)
+                             (let* ((fresh (filter-map (lambda (term)
+                                                        (and (eq? (car term) 'fresh) (cdr term))) terms))
+                                    (node (make-prefix-node (length nodes) action
+                                            (prefix-incoming-slots terms) fresh 0)))
+                               (hash-put! interned key node) (set! nodes (cons node nodes)) node))))
+              (prefix-node-uses-set! node (+ (prefix-node-uses node) (- (vector-ref plan 4) depth)))
+              (set! parent (prefix-node-id node)) (set! path (cons node path)))) (vector-ref plan 1))
+          (hash-put! paths plan (list->vector (reverse path))))) plans)
+      (let (ordered (list->vector (reverse nodes)))
+        (make-native-prefix-state paths ordered
+          (vector-map (lambda (_) (make-prefix-lane #f #f (make-hash-table) 0)) ordered)
+          cut budget 0)))))
 ;;; Logical retention units, not allocator bytes: an entry charges six fixed
 ;;; fields plus every incoming slot; each row charges its row reference, spine
 ;;; cell and newly written slots. Borrowed immutable scalar values are not copied.
-(def (prefix-reserve! state lane units)
-  (and (<= (+ (native-prefix-state-used state) units) (native-prefix-state-budget state))
-       (begin (native-prefix-state-used-set! state (+ (native-prefix-state-used state) units))
-              (prefix-lane-charged-set! lane (+ (prefix-lane-charged lane) units)) #t)))
-(def (prefix-release! state lane units)
-  (native-prefix-state-used-set! state (- (native-prefix-state-used state) units))
-  (prefix-lane-charged-set! lane (- (prefix-lane-charged lane) units)))
-(def (prefix-node-for state plan depth)
-  (and state (> (native-prefix-state-budget state) 0)
-       (vector-ref (hash-get (native-prefix-state-paths state) plan) depth)))
+(def (prefix-reserve! (state :- native-prefix-state) (lane :- prefix-lane) (units :- :integer)) => :boolean
+  (if (<= (+ state.used units) state.budget)
+    (begin (set! state.used (+ state.used units))
+           (set! lane.charged (+ lane.charged units))
+           #t)
+    #f))
+(def (prefix-release! (state :- native-prefix-state) (lane :- prefix-lane) (units :- :integer))
+  (set! state.used (- state.used units))
+  (set! lane.charged (- lane.charged units)))
+(def (prefix-node-for state (plan :- :vector) (depth :- :fixnum))
+  (and state
+       (using (state :- native-prefix-state)
+         (and (> state.budget 0)
+              (vector-ref (hash-get state.paths plan) depth)))))
 
 ;; Both routes consume the same stable ordered prefix. The provider's
 ;; canonical one-column builder retains each bucket's input order.
-(def (ordered-static-bucket! (cache :- static-prefix-cache) actions rows column cost)
+(def (ordered-static-bucket! (cache :- static-prefix-cache) (actions :- :list) (rows :- :list) (column :- :fixnum) cost)
   (let (saved (hash-get cache.entries actions))
     (cond
      ((and saved (eq? rows (static-prefix-bucket-rows saved)))
@@ -260,39 +270,41 @@
 
 ;; The physical bucket has the same order as filtering the prefix list.
 ;; Restore exactly the slots written by the two original positive atoms.
-(def (emit-static-delta-bucket! cache actions rows column frame left right value fresh heads emit-row! cost)
-  (and (not (relation-view? rows))
-       (alet (index (ordered-static-bucket! cache actions rows column cost))
-         (cost-add! cost 32)
-         (for-each
-          (lambda (row)
-            (cost-add! cost 34)
-            (vector-set! frame left (car row))
-            (vector-set! frame right (cadr row))
-            (vector-set! frame value (cadr fresh))
-            (emit-complete-heads! heads frame emit-row! cost [] [] #f))
-          (gerbil-ascent-physical-index-single-rows index (car fresh)))
-         #t)))
+(def (emit-static-delta-bucket! (cache :- static-prefix-cache) (actions :- :list) rows (column :- :fixnum) (frame :- :vector) (left :- :fixnum) (right :- :fixnum) (value :- :fixnum) (fresh :- :list) (heads :- :list) (emit-row! :- :procedure) cost) => :boolean
+  (if (and (not (relation-view? rows))
+           (alet (index (ordered-static-bucket! cache actions rows column cost))
+             (cost-add! cost 32)
+             (for-each
+              (lambda (row)
+                (cost-add! cost 34)
+                (vector-set! frame left (car row))
+                (vector-set! frame right (cadr row))
+                (vector-set! frame value (cadr fresh))
+                (emit-complete-heads! heads frame emit-row! cost [] [] #f))
+              (gerbil-ascent-physical-index-single-rows index (car fresh)))
+             #t))
+    #t #f))
 
-(def (visit-single-static-delta! cache actions frame rows-access heads emit-row! cost)
-  (let ((static? (current-static-prefix-relation?))
-        (single-delta (current-static-prefix-single-delta)))
-    (and static? single-delta
-         (match actions
-           ([first second]
-            (let ((prefix (vector-ref first 0)) (suffix (vector-ref second 0)))
-              (and (vector? prefix) (vector? suffix)
-                   (null? (vector-ref prefix 2))
-                   (static? (vector-ref prefix 0))
-                   (match [(vector-ref first 1) (vector-ref second 1)]
-                     ([[['fresh . left] ['fresh . right]] [['bound . key] ['fresh . value]]]
-                      (and (or (= key left) (= key right))
-                           (alet (fresh (single-delta (vector-ref prefix 0) (vector-ref suffix 0)))
-                             (emit-static-delta-bucket! cache actions
-                               (rows-access prefix frame #f (vector-ref first 2))
-                               (if (= key left) 0 1) frame left right value fresh heads emit-row! cost))))
-                     (else #f)))))
-           (else #f)))))
+(def (visit-single-static-delta! (cache :- static-prefix-cache) (actions :- :list) (frame :- :vector) (rows-access :- :procedure) (heads :- :list) (emit-row! :- :procedure) cost) => :boolean
+  (if (let ((static? (current-static-prefix-relation?))
+            (single-delta (current-static-prefix-single-delta)))
+        (and static? single-delta
+             (match actions
+               ([first second]
+                (let ((prefix (vector-ref first 0)) (suffix (vector-ref second 0)))
+                  (and (vector? prefix) (vector? suffix)
+                       (null? (vector-ref prefix 2))
+                       (static? (vector-ref prefix 0))
+                       (match [(vector-ref first 1) (vector-ref second 1)]
+                         ([[['fresh . left] ['fresh . right]] [['bound . key] ['fresh . value]]]
+                          (and (or (= key left) (= key right))
+                               (alet (fresh (single-delta (vector-ref prefix 0) (vector-ref suffix 0)))
+                                 (emit-static-delta-bucket! cache actions
+                                   (rows-access prefix frame #f (vector-ref first 2))
+                                   (if (= key left) 0 1) frame left right value fresh heads emit-row! cost))))
+                         (else #f)))))
+               (else #f))))
+    #t #f))
 
 (def (gerbil-ascent-run-positive-plan! plan frame delta-at rows-access emit-row! (checkpoint! #f) (parts-access #f) (old-rows-access #f) (scope #f) (prefix-state #f))
   (when prefix-state
@@ -309,25 +321,26 @@
                (or (= delta-at -1)
                    (and (<= 0 delta-at) (< delta-at (vector-ref plan 4)))))
     (error "ASCENT positive plan delta selector outside compiled atom extent"))
-  ;; Decode Option<Nat> once for the entire traversal, not at every join
-  ;; continuation. Generated policies retain primitive hot loops.
-  (let* ((has-pivot? (>= delta-at 0))
-         (cost (or (current-positive-plan-cost) (current-retained-positive-plan-cost)))
-         (trace-owner (and cost (or (native-plan-cost-prefixes cost)
-                                    (native-plan-cost-visits cost)) plan))
-         (cache (and (= delta-at 1) (not checkpoint!) (not trace-owner)
-                     (current-static-prefix-cache))))
-    (when (and cost (not (gerbil-ascent-pure-positive-plan? plan)))
-      (error "native plan cost requires a pure positive plan"))
-    (unless (and cache (gerbil-ascent-pure-positive-plan? plan)
-                 (visit-single-static-delta! cache (vector-ref plan 1) frame rows-access
-                   (vector-ref plan 0) emit-row! cost))
-      (visit-positive-atoms! (vector-ref plan 1) (vector-ref plan 0)
-                            frame (if has-pivot? delta-at 0) has-pivot?
-                            0 rows-access emit-row! checkpoint! parts-access old-rows-access
-                            cost [] [] trace-owner scope prefix-state plan))))
+  (using ((plan :- :vector) (frame :- :vector) (delta-at :- :integer) (rows-access :- :procedure) (emit-row! :- :procedure))
+    ;; Decode Option<Nat> once for the entire traversal, not at every join
+    ;; continuation. Generated policies retain primitive hot loops.
+    (let* ((has-pivot? (>= delta-at 0))
+           (cost (or (current-positive-plan-cost) (current-retained-positive-plan-cost)))
+           (trace-owner (and cost (or (native-plan-cost-prefixes cost)
+                                      (native-plan-cost-visits cost)) plan))
+           (cache (and (= delta-at 1) (not checkpoint!) (not trace-owner)
+                       (current-static-prefix-cache))))
+      (when (and cost (not (gerbil-ascent-pure-positive-plan? plan)))
+        (error "native plan cost requires a pure positive plan"))
+      (unless (and cache (gerbil-ascent-pure-positive-plan? plan)
+                   (visit-single-static-delta! cache (vector-ref plan 1) frame rows-access
+                     (vector-ref plan 0) emit-row! cost))
+        (visit-positive-atoms! (vector-ref plan 1) (vector-ref plan 0)
+                              frame (if has-pivot? delta-at 0) has-pivot?
+                              0 rows-access emit-row! checkpoint! parts-access old-rows-access
+                              cost [] [] trace-owner scope prefix-state plan)))))
 
-(def (emit-complete-heads! heads frame emit-row! cost signature witness trace-owner)
+(def (emit-complete-heads! (heads :- :list) (frame :- :vector) (emit-row! :- :procedure) cost (signature :- :list) (witness :- :list) trace-owner)
   (when trace-owner (cost-prefix! cost 'complete 11 signature witness trace-owner))
   (cost-add! cost 2)
   (emit-parts-heads! heads frame emit-row! cost))
@@ -335,7 +348,7 @@
 ;; The caller admits only the first atom of a pure plan on a static
 ;; relation. Check the actual ordered row list used by the native reader
 ;; before replaying across evaluator instances.
-(def (visit-static-prefix! (cache :- static-prefix-cache) action rows frame accept! cost)
+(def (visit-static-prefix! (cache :- static-prefix-cache) (action :- :vector) (rows :- :list) (frame :- :vector) (accept! :- :procedure) cost)
   (let (saved (hash-get cache.entries action))
     (if (and saved (or (eq? rows (static-prefix-entry-rows saved))
                        (equal? rows (static-prefix-entry-rows saved))))
@@ -382,8 +395,7 @@
 ;;; PartsAccess is private exact canonical selection, synchronous and complete.
 ;;; A false return must invoke no consumer; custom/overselecting providers use RowsAccess.
 ;;; Explicit rows keep the direct list loop; frozen views invoke a local visitor.
-;; : (-> Atoms Heads Frame Integer Nat RowsAccess EmitRow Void)
-(def (visit-positive-atoms! atoms heads frame pivot has-pivot? depth rows-access emit-row! checkpoint! parts-access old-rows-access cost signature witness trace-owner scope prefix-state plan)
+(def (visit-positive-atoms! (atoms :- :list) (heads :- :list) (frame :- :vector) (pivot :- :fixnum) (has-pivot? :- :boolean) (depth :- :fixnum) (rows-access :- :procedure) (emit-row! :- :procedure) checkpoint! parts-access old-rows-access cost (signature :- :list) (witness :- :list) trace-owner scope prefix-state (plan :- :vector))
   ;; Syntax owns the candidate protocol; no continuation closure per row.
   ;; Observe the remaining action tail after user code, at the original boundary.
   (defrule (resume next-depth next-signature next-witness)
@@ -534,7 +546,6 @@
 ;;; Build the provider's ordered key after index construction. Compiled terms
 ;;; read proved frame slots; the general path preserves expression callbacks.
 ;; gerbil-ascent-index-key
-;;   : (-> Terms Columns Environment (Maybe SlotTerms) Key)
 ;;   | doc m%
 ;;       Build an ordered provider key using compiled slots or the general expression environment. Called after index construction.
 ;;
@@ -545,32 +556,34 @@
 ;;       ;; => '(1)
 ;;       ```
 ;;     %
-(def (gerbil-ascent-index-key terms columns environment slot-terms)
+(def (gerbil-ascent-index-key (terms : :list) (columns : :list) environment slot-terms)
   (if slot-terms
-    (map (lambda (term) (term-value term environment)) slot-terms)
-    (map (lambda (column)
-           (index-term-value (list-ref terms column) environment))
-         columns)))
+    (using ((slot-terms :- :list) (environment :- :vector))
+      (map (lambda (term) (term-value term environment)) slot-terms))
+    (using (environment :- :list)
+      (map (lambda (column)
+             (index-term-value (list-ref terms column) environment))
+           columns))))
 
 ;;; Prepared atom plans already select terms in physical column order.
 ;;; Evaluate their values only after index construction, preserving expression
 ;;; callbacks and the same missing-variable diagnostic as dynamic column keys.
-;; : (-> Terms Environment Key)
-(def (gerbil-ascent-index-key/terms key-terms environment)
+(def (gerbil-ascent-index-key/terms (key-terms : :list) (environment : :list))
   (map (lambda (term) (index-term-value term environment)) key-terms))
 
 ;;; A canonical single-column index consumes the value directly. Keep both
 ;;; slot frames and general expression/variable environments on their existing
 ;;; value paths, after index construction and once per candidate lookup.
-;; : (-> Term Environment (Maybe SlotTerm) Value)
 (def (gerbil-ascent-index-value term environment slot-term)
-  (if slot-term (term-value slot-term environment)
-      (index-term-value term environment)))
+  (if slot-term
+    (using ((slot-term :- :pair) (environment :- :vector))
+      (term-value slot-term environment))
+    (using ((term :- :pair) (environment :- :list))
+      (index-term-value term environment))))
 
 ;;; Both key interfaces share value semantics; selection must not evaluate an
 ;;; expression or retain its result across row candidates or source updates.
-;; : (-> Term Environment Value)
-(def (index-term-value term environment)
+(def (index-term-value (term :- :pair) (environment :- :list))
   (case (car term)
     ((literal) (cdr term))
     ((expression) (gerbil-ascent-expression-value (cdr term) environment))
@@ -582,7 +595,6 @@
 ;;; Keep the general interpreter's head order and expression evaluation while
 ;;; sharing one admission boundary with slot-based positive execution.
 ;; gerbil-ascent-emit-heads!
-;;   : (-> Heads Environment EmitRow Void)
 ;;   | doc m%
 ;;       Emit general rule heads in declaration order through the same engine admission function used by positive slot plans.
 ;;
@@ -593,7 +605,7 @@
 ;;       ;; => void; no heads emitted
 ;;       ```
 ;;     %
-(def (gerbil-ascent-emit-heads! heads environment emit-row!)
+(def (gerbil-ascent-emit-heads! (heads : :list) (environment : :list) (emit-row! : :procedure))
   (let emit ((remaining heads))
     (unless (null? remaining)
       (let (head (car remaining))
@@ -601,8 +613,6 @@
       (emit (cdr remaining)))))
 
 ;; gerbil-ascent-prepare-rule-activations
-;; : (forall (r) (-> (Vector [r]) (Vector [Vector])))
-;; : (-> ActiveRulesByStratum ImmutableActivations)
 ;; | doc m%
 ;;     Lower immutable activation metadata once with its admitted Analysis.
 ;;     Prefix vectors and positive plans contain no engine-owned variable frames.
@@ -614,7 +624,7 @@
 ;;     ;; => '#(())
 ;;     ```
 ;;   %
-(def (gerbil-ascent-prepare-rule-activations active)
+(def (gerbil-ascent-prepare-rule-activations (active : :vector))
   (vector-map
    (lambda (rules)
      (map (lambda (rule)
@@ -626,8 +636,6 @@
    active))
 
 ;; active-prefix
-;; : (forall (a) (-> [(Vector a)] [Integer]))
-;; : (-> CompiledBody [RelationIndex])
 ;; | doc m%
 ;;     Only a pure variable-only atom extends the prunable prefix. Computed
 ;;     bindings retain the evaluator's complete traversal and cannot be skipped.
@@ -639,7 +647,7 @@
 ;;     ;; => []
 ;;     ```
 ;;   %
-(def (active-prefix body)
+(def (active-prefix (body : :list))
         (if (and (pair? body) (eq? (vector-ref (car body) 0) 'atom))
           (let (atom (vector-ref (car body) 1))
             (cons (vector-ref atom 0)

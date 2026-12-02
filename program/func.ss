@@ -77,10 +77,8 @@
 
 ;;; Only canonical, callback-free producers may borrow this construction extent.
 ;;; The receiver runs after ordinary checks have been restored, including throws.
-;; : (forall (a r) (-> (-> a) (-> a r) r))
-;; : (-> InertDeclarationConstructor CheckedRootReceiver ValidatedRoot)
 ;; BEGIN GENERATED DSL-ROOT
-(def (receive-inert-declarations construct receive)
+(def (receive-inert-declarations (construct : :procedure) (receive : :procedure))
   (call-with-values
    (lambda ()
      (parameterize ((current-declaration-check (lambda (_contract value) value)))
@@ -89,9 +87,7 @@
 
 ;;; Publish through the public root descriptor once, after restoring ordinary
 ;;; constructor checks. No responsibility override or Term result cache escapes.
-;; : (forall (p a) (-> (-> (Values p a)) (Values p a)))
-;; : (-> InertProgramConstructor (Values ValidatedProgram OutputHandle))
-(def (gerbil-ascent-construct-inert-program construct)
+(def (gerbil-ascent-construct-inert-program (construct : :procedure))
   (receive-inert-declarations construct
    (case-lambda
      ((program) (validate GerbilAscentProgramContract program))
@@ -104,7 +100,7 @@
 ;; BEGIN GENERATED DSL-RULE-EXTENT
 ;; The macro supplies only closed rule constructors. Its receiver evaluates
 ;; all later declaration arguments with ordinary validation restored.
-(def (gerbil-ascent-construct-inert-rules construct)
+(def (gerbil-ascent-construct-inert-rules (construct : :procedure))
   (if (and (eq? (current-declaration-check) validate)
            (gerbil-ascent-closed-rule-contracts-current?))
     (let (rules (receive-inert-declarations construct values))
@@ -115,9 +111,7 @@
 
 ;; END GENERATED DSL-RULE-EXTENT
 
-;; : (forall (f) (-> (-> f) f))
-;; : (-> InertFragmentConstructor ValidatedFragment)
-(def (gerbil-ascent-construct-inert-fragment construct)
+(def (gerbil-ascent-construct-inert-fragment (construct : :procedure))
   (receive-inert-declarations construct
     (lambda (fragment) (validate GerbilAscentFragmentContract fragment))))
 
@@ -150,26 +144,23 @@
 (.defgeneric (gerbil-ascent-clause-plan clause atom-plan bound)
   slot: .plan)
 
-;; : (-> (List Symbol) NameIndex)
-(def (name-index names)
+(def (name-index (names : :list))
   (let (index (make-hash-table-eq))
     (for-each (cut hash-put! index <> #t) names)
     index))
 
-;; : (forall (a) (-> (List a) Boolean))
-(def (wide-scope? names)
+(def (wide-scope? names) => :boolean
   ;; A bounded predicate stops at the 32nd pair without materializing a list.
-  (def (enough? remaining left)
-    (and (pair? remaining)
-         (or (fx= left 1) (enough? (cdr remaining) (fx- left 1)))))
+  (def (enough? remaining (left :- :fixnum)) => :boolean
+    (if (and (pair? remaining)
+             (or (fx= left 1) (enough? (cdr remaining) (fx- left 1))))
+      #t #f))
   (enough? names 32))
 
 ;;; Admission-local lookup: small scopes retain list membership. Repeated
 ;;; reads amortize one symbol index; its snapshot never changes the bound list
 ;;; passed to an open clause planner, and never survives in an execution plan.
 ;; gerbil-ascent-bound-membership
-;;   : (forall (name) (-> (List name) (-> name Boolean)))
-;;   : (-> BoundNames BoundPredicate)
 ;;   | doc m%
 ;;       Resolve admitted names by identity in a private scope snapshot.
 ;;       Repeated queries share one lazily constructed index.
@@ -181,7 +172,7 @@
 ;;       ;; => #t
 ;;       ```
 ;;     %
-(def (gerbil-ascent-bound-membership names)
+(def (gerbil-ascent-bound-membership (names : :list)) => :procedure
   (if (not (wide-scope? names))
     (lambda (name) (and (memq name names) #t))
     (let ((index #f) (reads 0))
@@ -194,18 +185,18 @@
               (begin (set! index (name-index names)) (hash-get index name))
               (and (memq name names) #t))))))))
 
-(def (require-bound names bound?)
+(def (require-bound (names : :list) (bound? : :procedure))
   (for-each
    (lambda (name)
      (unless (bound? name)
        (error "unbound ASCENT clause variable" name)))
    names))
 
-(def (pattern-outputs term)
+(def (pattern-outputs (term : :pair))
   (and (eq? (car term) 'pattern)
        (vector-ref (cdr term) 0)))
 
-(def (indexed-atom plan bound)
+(def (indexed-atom (plan : :vector) (bound : :list))
   (let* ((wide? (wide-scope? (vector-ref plan 1)))
          (prior? (gerbil-ascent-bound-membership bound))
          (seen-bound (if wide? (name-index bound) bound)))
@@ -245,7 +236,7 @@
                   (cons binding bindings)
                   (if indexed? (cons term key-terms) key-terms))))))))
 
-(def (atom-clause-plan clause atom-plan bound)
+(def (atom-clause-plan clause (atom-plan : :procedure) (bound : :list)) => :vector
   (let* ((plan (indexed-atom (atom-plan clause) bound))
          (next-bound
           (foldl (lambda (term prior)
@@ -267,7 +258,7 @@
                  bound (vector-ref plan 1))))
     (vector (vector 'atom plan) next-bound 1)))
 
-(def (negation-clause-plan clause atom-plan bound)
+(def (negation-clause-plan clause (atom-plan : :procedure) (bound : :list)) => :vector
   (let ((plan (indexed-atom (atom-plan clause) bound))
         (bound? (gerbil-ascent-bound-membership bound)))
     (for-each
@@ -280,7 +271,7 @@
      (vector-ref plan 1))
     (vector (vector 'negation plan) bound 0)))
 
-(def (computed-clause-plan clause kind function-slot bound)
+(def (computed-clause-plan clause (kind : :symbol) (function-slot : :symbol) (bound : :list))
   (let* ((inputs (.ref clause 'variables))
          (name (.ref clause 'variable))
          (names (if (and (eq? kind 'generator) (list? name))
@@ -303,7 +294,7 @@
             (when known (hash-put! known (car remaining) #t))
             (loop (cdr remaining) (cons (car remaining) next-bound))))))))
 
-(def (aggregate-clause-plan clause atom-plan bound)
+(def (aggregate-clause-plan clause (atom-plan : :procedure) (bound : :list)) => :vector
   (let* ((plan (indexed-atom (atom-plan clause) bound))
          (name (.ref clause 'variable))
          (names (if (list? name) name (list name)))
@@ -499,7 +490,7 @@
   (declaration-check GerbilAscentRuleContract
             (gerbil-ascent-make-rule-value Rule. head-atoms body-atoms)))
 
-(def (gerbil-ascent-rule/reader-origin heads body copy-origin)
+(def (gerbil-ascent-rule/reader-origin heads body (copy-origin : :procedure))
   (if (eq? (current-declaration-check) validate)
     ;; Check the ordinary rule before reading its body or copying metadata.
     (let (rule (gerbil-ascent-rule heads body))
@@ -508,7 +499,7 @@
 
 ;;; Copy the signature before closure capture so a caller cannot rewrite an
 ;;; exported handle through the alist passed to this constructor.
-(def (fragment-export-resolver export-values)
+(def (fragment-export-resolver export-values) => :procedure
   (unless (list? export-values)
     (error "invalid ASCENT fragment exports" export-values))
   (let (entries (make-hash-table-eq))

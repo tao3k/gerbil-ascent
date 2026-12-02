@@ -29,7 +29,7 @@
                  candidate-schema-of candidate-required-entry
                  candidate-strata-of))
 
-(export candidate-finite-evidence candidate-verify-finite-evidence
+(export finite-evidence replay-relation candidate-finite-evidence candidate-verify-finite-evidence
         candidate-verified-finite-closure
         finite-evidence? finite-evidence-status finite-evidence-closure
         finite-evidence-query finite-evidence-candidate-digest)
@@ -43,44 +43,42 @@
 ;;; its current frontier while another binding inserts a later row.
 (defstruct replay-relation (arity reversed present frontier dirty?) final: #t)
 
-;; : (forall (row) (-> (Closure row) Schema Boolean))
-;; : (-> CertificateClosure Schema Boolean)
-(def (closure-valid? closure schema)
-  (and (equal? (bounded-list-length closure
-                                    +max-certificate-relations+)
-               (length schema))
-       (let ((rows 0) (cells 0))
-         (andmap
-          (lambda (entry declaration)
-            (and (equal? (bounded-list-length entry 3) 3)
-                 (eq? (car entry) (car declaration))
-                 (exact-integer? (cadr entry))
-                 (= (cadr entry) (cdr declaration))
-                 (let (count
-                       (bounded-list-length
-                        (caddr entry) (- +max-certificate-rows+ rows)))
-                   (and count
-                        (begin (set! rows (+ rows count)) #t)))
-                 (<= rows +max-certificate-rows+)
-                 (andmap
-                  (lambda (row)
-                    (let (width
-                          (bounded-list-length
-                           row (min +max-certificate-row-arity+
-                                    (- +max-certificate-cells+ cells))))
-                      (and width (= width (cadr entry))
-                           (begin (set! cells (+ cells width))
-                                  #t)
-                           (andmap scalar? row))))
-                  (caddr entry))
-                 (unique-rows? (caddr entry))))
-          closure schema))))
+(def (closure-valid? closure (schema : :list)) => :boolean
+  (if (and (equal? (bounded-list-length closure
+                                        +max-certificate-relations+)
+                   (length schema))
+           (let ((rows 0) (cells 0))
+             (andmap
+              (lambda (entry declaration)
+                (and (equal? (bounded-list-length entry 3) 3)
+                     (eq? (car entry) (car declaration))
+                     (exact-integer? (cadr entry))
+                     (= (cadr entry) (cdr declaration))
+                     (let (count
+                           (bounded-list-length
+                            (caddr entry) (- +max-certificate-rows+ rows)))
+                       (and count
+                            (begin (set! rows (+ rows count)) #t)))
+                     (<= rows +max-certificate-rows+)
+                     (andmap
+                      (lambda (row)
+                        (let (width
+                              (bounded-list-length
+                               row (min +max-certificate-row-arity+
+                                        (- +max-certificate-cells+ cells))))
+                          (and width (= width (cadr entry))
+                               (begin (set! cells (+ cells width))
+                                      #t)
+                               (andmap scalar? row))))
+                      (caddr entry))
+                     (unique-rows? (caddr entry))))
+              closure schema)))
+    #t #f))
 
 ;;; Returns exact relation sets or bounded/unsupported. The input is an
 ;;; already inspected candidate. Work counts every relation-row probe and
 ;;; fixed operation, including probes that do not produce a row.
-;; : (-> ReasoningSnapshot InspectedCandidate Nat (Values Status Closure))
-(def (finite-replay snapshot spec work-budget)
+(def (finite-replay snapshot spec (work-budget : :integer))
   (let* ((schema (candidate-schema-of snapshot spec))
          (rules (reasoning-candidate-rules spec))
          (levels (candidate-strata-of schema rules))
@@ -99,14 +97,14 @@
          (material (make-certificate-material-budget))
          (derived-count 0)
          (derived-limit (cadr (reasoning-candidate-limits spec))))
-        (def (active?) (not bounded?))
+        (def (active?) => :boolean (if (not bounded?) #t #f))
         (def (rows (relation :- replay-relation))
           ;; The record is constructed above and stays local to this replay.
           (when relation.dirty?
             (set! relation.frontier (reverse relation.reversed))
             (set! relation.dirty? #f))
           relation.frontier)
-        (def (add-row! (relation :- replay-relation) row derived?)
+        (def (add-row! (relation :- replay-relation) (row : :list) derived?) => :boolean
           (if (or bounded? (hash-get relation.present row))
             #f
             (begin
@@ -123,14 +121,14 @@
                   (set! relation.reversed (cons owned relation.reversed))
                   (set! relation.dirty? #t)
                   #t)))))
-        (def (step!)
+        (def (step!) => :boolean
           (unless bounded?
             (set! steps (+ steps 1))
             (when (> steps work-budget) (set! bounded? #t)))
-          (not bounded?))
-        (def (evaluate-rule (rule :- finite-rule))
+          (if (not bounded?) #t #f))
+        (def (evaluate-rule (rule :- finite-rule)) => :boolean
           (let ((body rule.body) (changed? #f))
-            (def (walk clauses bindings)
+            (def (walk (clauses : :list) (bindings : :list))
               (unless bounded?
                 (if (null? clauses)
                   (when (add-row! rule.relation (rule.head bindings) #t)
@@ -189,7 +187,7 @@
                               (when next (walk (cdr clauses) next)))))
                         (rows clause.relation))))))))
             (walk body [])
-            changed?))
+            (if changed? #t #f)))
     (if (> (length schema) +max-certificate-relations+)
       (values 'bounded [])
     (if (not levels)
@@ -224,8 +222,7 @@
                                  (rows (cdr entry))))
                          tables))))))))
 
-;; : (-> InspectedCandidate Closure Rows)
-(def (query-rows spec closure)
+(def (query-rows spec (closure : :list))
   (let* ((query (vector-ref (reasoning-candidate-query spec) 0))
          (entry (candidate-required-entry (car query) closure))
          (match-row (prepare-grounding-atom query)))
@@ -234,12 +231,11 @@
 
 ;;; The generator compares independent replay with a completed native
 ;;; answer. Mismatch is explicit; it is never reported as a certificate.
-;; : (-> ReasoningSnapshot InspectedCandidate Digest Status Rows Nat FiniteEvidence)
 (def (candidate-finite-evidence snapshot spec candidate-digest
                                 native-status native-rows work-budget)
   (unless (and (exact-integer? work-budget) (> work-budget 0))
     (error "finite evidence requires positive work budget" work-budget))
-  (def (result status closure)
+  (def (result (status : :symbol) (closure : :list)) => finite-evidence
     (make-finite-evidence
      status (reasoning-snapshot-identity snapshot)
      (reasoning-snapshot-generation snapshot)

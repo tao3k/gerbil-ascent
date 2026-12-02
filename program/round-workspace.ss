@@ -11,7 +11,7 @@
         (only-in :gerbil-ascent/table/storage gerbil-ascent-canonical-set-storage-provider?
                  gerbil-ascent-canonical-view-storage-provider? gerbil-ascent-storage-admit-state!)
         (only-in :std/list/list-builder with-list-builder))
-(export make-round-layout round-layout-source! make-round-work
+(export round-layout-state round-work-state make-round-layout round-layout-source! make-round-work
         round-work-write! round-work-reset! round-reset-deltas! round-work-commit-indices
         round-work-complete! round-work-admit-states!
         round-layout-view-staging? round-layout-lattice-staging?)
@@ -19,8 +19,7 @@
 (defstruct round-layout-state (strata frontier width views? lattices?) final: #t)
 (defstruct round-work-state (layout writes marked) final: #t)
 
-;; : (-> Strata DeltaSizes StorageProviders IndexProviders LatticeJoins (Maybe RoundLayout))
-(def (make-round-layout strata sizes providers indexes joins)
+(def (make-round-layout (strata : :vector) (sizes : :vector) (providers : :vector) (indexes : :vector) (joins : :vector))
   (let ((views? #f) (lattices? #f))
     (and (> (vector-length strata) 1)
          (for/fold (native? #t) (slot (in-range (vector-length strata)))
@@ -47,18 +46,14 @@
            (make-round-layout-state groups frontier (vector-length strata) views? lattices?)))))
 
 ;; Unsupported providers preserve all staging and version contracts.
-;; : (-> (Maybe RoundLayout) Boolean)
-(def (round-layout-view-staging? layout)
-  (or (not layout) (using (layout :- round-layout-state) layout.views?)))
-;; : (-> (Maybe RoundLayout) Boolean)
-(def (round-layout-lattice-staging? layout)
-  (or (not layout) (using (layout :- round-layout-state) layout.lattices?)))
+(def (round-layout-view-staging? layout) => :boolean
+  (if (or (not layout) (using (layout :- round-layout-state) layout.views?)) #t #f))
+(def (round-layout-lattice-staging? layout) => :boolean
+  (if (or (not layout) (using (layout :- round-layout-state) layout.lattices?)) #t #f))
 
-;; : (-> (Maybe RoundLayout) RelationIndex Void)
-(def (round-layout-source! layout index)
+(def (round-layout-source! layout (index : :fixnum))
   (when layout (using (layout :- round-layout-state) (hash-put! layout.frontier index #t))))
 
-;; : (-> (Maybe RoundLayout) (Maybe RoundWork))
 (def (make-round-work layout)
   (and layout
        (using (layout :- round-layout-state)
@@ -66,8 +61,7 @@
 
 ;; Record effective candidates and every attempted native view extension.
 ;; A no-op view extension still requires state admission after the owner commit.
-;; : (-> (Maybe RoundWork) RelationIndex Void)
-(def (round-work-write! work index)
+(def (round-work-write! work (index : :fixnum))
   (when work
     (using (work :- round-work-state)
       (unless (vector-ref work.marked index)
@@ -76,8 +70,7 @@
 
 ;; Seed a stratum once; reset only the previous frontier plus nonempty totals.
 ;; Empty unchanged lanes retain their version-owned native index entries.
-;; : (-> RoundWork Natural Boolean AllSizes DeltaSizes (-> RelationIndex Void) Void)
-(def (round-work-reset! (work :- round-work-state) stratum seed? sizes deltas reset!)
+(def (round-work-reset! (work :- round-work-state) (stratum : :fixnum) seed? (sizes : :vector) (deltas : :vector) (reset! : :procedure))
   (using (layout work.layout :- round-layout-state)
     (let (selected
           (with-list-builder (collect!)
@@ -97,9 +90,9 @@
 
 ;;; Reset the borrowed engine buffers for a fresh stratum. The workspace
 ;;; selects sparse indices when available; other engines retain the full walk.
-;; : (-> (Maybe RoundWork) Natural Boolean Strata RowsVector Sizes RowsVector Sizes Versions Void)
-(def (round-reset-deltas! work stratum seed? strata all sizes deltas delta-sizes delta-versions)
-  (def (reset! index)
+(def (round-reset-deltas! work (stratum : :fixnum) seed? (strata : :vector) (all : :vector)
+                          (sizes : :vector) (deltas : :vector) (delta-sizes : :vector) (delta-versions : :vector))
+  (def (reset! (index : :fixnum))
     (let (in-stratum? (= (vector-ref strata index) stratum))
       (vector-set! deltas index
         (cond ((not in-stratum?) []) (seed? (vector-ref all index))
@@ -116,7 +109,6 @@
 
 ;; Ascending declaration order preserves commit/index publication order.
 ;; The old frontier is included even when no new candidate replaces its delta.
-;; : (-> RoundWork [RelationIndex])
 (def (round-work-commit-indices (work :- round-work-state))
   (using (layout work.layout :- round-layout-state)
     (list-sort <
@@ -127,8 +119,7 @@
 
 ;; Advance the sparse frontier only after the entire owner commit succeeds.
 ;; This invocation's candidates never survive an exception or timeout return.
-;; : (-> RoundWork DeltaSizes Void)
-(def (round-work-complete! (work :- round-work-state) sizes)
+(def (round-work-complete! (work :- round-work-state) (sizes : :vector))
   (using (layout work.layout :- round-layout-state)
     (hash-clear! layout.frontier)
     (for-each (lambda (index)
@@ -138,8 +129,7 @@
 
 ;; View staging, including no-op extension, sets private ownership pending.
 ;; Admit those owners only after every row/index/view cut has been published.
-;; : (-> RoundWork StorageStates Void)
-(def (round-work-admit-states! (work :- round-work-state) states)
+(def (round-work-admit-states! (work :- round-work-state) (states : :vector))
   (using (layout work.layout :- round-layout-state)
     (when layout.views?
       (for-each (lambda (index) (gerbil-ascent-storage-admit-state! (vector-ref states index)))

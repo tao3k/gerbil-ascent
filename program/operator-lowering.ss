@@ -9,21 +9,21 @@
 
 ;;; A lexical variable owns one immutable POO term, reused by every atom
 ;;; header in its rule. Each scope still receives fresh uninterned names.
-(def (fresh-variables arity)
+(def (fresh-variables (arity : :fixnum))
   (map (lambda (_column) (gerbil-ascent-variable (gensym '?column))) (iota arity)))
 
-(def (variable-atom name variables)
+(def (variable-atom (name : :symbol) (variables : :list))
   (gerbil-ascent-atom name variables))
 
 ;; Resolve and check each identity once, before any instance memo lookup.
 ;; The ordered result is the node's lexical instance key and parameter value.
-(def (resolve-operator-bindings free active)
+(def (resolve-operator-bindings (free : :list) (active : :list))
   (map (lambda (parameter)
          (let (binding (assq parameter active))
            (unless binding (error "operator fixed-point parameter escaped its body"))
            (cdr binding))) free))
 
-(def (copy-rule make-rule target source arity)
+(def (copy-rule (make-rule : :procedure) (target : :symbol) (source : :symbol) (arity : :fixnum))
   (let (variables (fresh-variables arity))
     (make-rule
      (list (variable-atom target variables))
@@ -31,7 +31,7 @@
 
 ;;; Columns were admitted with the graph. Preserve variable identity and column
 ;;; order; multi-column reads share indexed tuples instead of rescanning lists.
-(def (project-variables left columns (right []))
+(def (project-variables (left : :list) (columns : :list) (right []))
   (match columns
     ([] [])
     ([column]
@@ -49,7 +49,7 @@
 ;;; A join's shared key uses the same variable on both atoms. Projection
 ;;; may select either copy, including repeated columns, without changing
 ;;; the set of output tuples.
-(def (join-variables node)
+(def (join-variables (node :~ relational-op?))
   (let* ((inputs (relational-op-inputs node))
          (left-vars (fresh-variables (relational-op-arity (car inputs))))
          (left-key (vector-ref (relational-op-data node) 0))
@@ -65,7 +65,7 @@
 ;;; Compilation is finite and instance-local. A placeholder may be read
 ;;; only inside its own fix body; distinct source nodes cannot silently
 ;;; alias the same public name, even when their rows happen to match.
-(def (lower-operator-graph root fresh-sources? make-relation make-rule)
+(def (lower-operator-graph root fresh-sources? (make-relation : :procedure) (make-rule : :procedure))
   (let* ((analysis (analyze-operator-graph root))
          (checked-rows (operator-analysis-checked-rows analysis))
         (relations []) (rules []) (sources [])
@@ -73,7 +73,7 @@
         (free-cache (operator-analysis-free-cache analysis))
         (names (make-hash-table-eq))
         (source-labels []))
-    (def (add-derived arity)
+    (def (add-derived (arity : :fixnum))
       (let (name (gensym 'operator))
         (set! relations
           (cons (make-relation name arity []) relations))
@@ -83,7 +83,7 @@
     ;; Input producers preserve their own emission order. Publish one copy
     ;; rule per resolved relation identity, before allocating variable terms.
     ;; Duplicate first inputs need neither a hash table nor a second rule.
-    (def (emit-union-rules! name arity produce)
+    (def (emit-union-rules! (name : :symbol) (arity : :fixnum) (produce : :procedure))
       (let ((first #f) (seen #f))
         (produce (lambda (input)
           (unless (if seen (hash-get seen input) (eq? first input))
@@ -95,7 +95,7 @@
             (add-rule (copy-rule make-rule name input arity)))))))
     ;; Cache a node under the actual lexical relation handles it captures.
     ;; Descriptor identity owns the outer table; binding lists own instances.
-    (def (remember node name bindings)
+    (def (remember (node :~ relational-op?) (name : :symbol) (bindings : :list)) => :symbol
       (let (instances (or (hash-get memo node)
                           (let (table (make-hash-table))
                             (hash-put! memo node table) table)))
@@ -104,7 +104,7 @@
 
     ;; Inputs are already lowered in graph order. This handler only emits
     ;; the rules and private source relations of an ordinary operation.
-    (def (emit-operation-rules! node name input-names)
+    (def (emit-operation-rules! (node :~ relational-op?) (name : :symbol) (input-names : :list))
       (let ((kind (relational-op-kind node))
             (inputs (relational-op-inputs node)))
         (case kind
@@ -175,7 +175,7 @@
 
     ;; Resolve every free parameter before memo lookup. An escaped child is
     ;; rejected even if an instance of it was compiled under another binding.
-    (def (emit node active)
+    (def (emit (node :~ relational-op?) (active : :list))
       (let (free (free-parameters node free-cache))
         (let* ((bindings (resolve-operator-bindings free active))
                (kind (relational-op-kind node))

@@ -12,7 +12,7 @@
                  make-part-visitors make-paged-binary-visitors gerbil-ascent-binary-destination-end)
         (only-in "index.ss" gerbil-ascent-make-row-indexes row-indexes-rows row-indexes-old-rows row-indexes-advance! row-indexes-plan-positive-rules!)
         (only-in :gerbil-ascent/core/positive-plan gerbil-ascent-run-positive-plan! gerbil-ascent-pure-positive-plan?))
-(export make-component-snapshot gerbil-ascent-component-snapshot gerbil-ascent-run-positive-component!
+(export component-layout compact-component-snapshot branching-frontier functional-predecessors make-component-snapshot gerbil-ascent-component-snapshot gerbil-ascent-run-positive-component!
         gerbil-ascent-functional-result-view gerbil-ascent-branching-result-view
         gerbil-ascent-replay-branching-frontier)
 (defstruct component-snapshot (rows sizes) final: #t)
@@ -35,12 +35,12 @@
 (defrule (range-start bounds) (fxarithmetic-shift-right bounds 30))
 (defrule (range-end bounds) (fxand bounds #x3fffffff))
 
-(def (make-branching-labels edges checkpoint!)
+(def (make-branching-labels (edges :~ hash-table?) (checkpoint! : :procedure))
   ;; Rank bounds the depth even for adversarial insertion order. Compress the
   ;; finished private parent map so later cuts have a single exact lookup.
   (let ((parents (make-hash-table-eqv)) (ranks (make-hash-table-eqv))
         (labels (make-hash-table-eqv)))
-    (def (root vertex)
+    (def (root (vertex : :fixnum))
       (let (parent (hash-get parents vertex))
         (if parent (root parent) vertex)))
     (hash-for-each
@@ -64,7 +64,7 @@
 
 ;; Return a view alone on ordinary cuts. A caller that can prove append lineage
 ;; can retain its immutable child intervals together with the view.
-(def (gerbil-ascent-branching-result-view rows size room checkpoint! (capture? #f))
+(def (gerbil-ascent-branching-result-view (rows : :list) size (room : :real) (checkpoint! : :procedure) (capture? #f))
   (and (fixnum? #xffffffffffff) (fixnum? size) (<= 32 size #x3fffffff)
        (let/cc refuse
          (let ((edges (make-hash-table-eqv)) (seen (make-hash-table-eqv))
@@ -133,7 +133,8 @@
                    view))
                (rounds end count)))))))
 
-(def (gerbil-ascent-replay-branching-frontier rows size room checkpoint! previous)
+(def (gerbil-ascent-replay-branching-frontier (rows : :list) (size : :fixnum) (room : :real)
+                                              (checkpoint! : :procedure) previous)
   (and (branching-frontier? previous)
        (using (prior previous :- branching-frontier)
          (and (= size (+ prior.size 1)) (eq? (cdr rows) prior.source)
@@ -149,8 +150,9 @@
                               dirty left right
                               (rbtree-put prior.overrides left (cons right targets)))))))))))
 
-(def (replay-branching-frontier (prior :- branching-frontier) rows size room checkpoint!
-                                dirty left right overrides)
+(def (replay-branching-frontier (prior :- branching-frontier) (rows : :list) (size : :fixnum)
+                                (room : :real) (checkpoint! : :procedure)
+                                (dirty : :fixnum) (left : :fixnum) (right : :fixnum) overrides)
   (let/cc refuse
     (let* ((capacity (min room #x3fffffff))
            (initial (min capacity (+ prior.count 1)))
@@ -217,7 +219,7 @@
 
 ;; Nothing that can grow the lane escapes evaluation. All visitors own their
 ;; cursor and direct list export owns every returned outer and row pair.
-(def (make-branching-view lane count)
+(def (make-branching-view lane (count : :fixnum))
   (def (matches? left right columns key)
     (or (null? columns)
         (and (equal? (if (= (car columns) 0) left right) (car key))
@@ -250,11 +252,10 @@
 
 ;;; Only pure descriptors acquire a local relation namespace. Keep compiled
 ;;; readers, matchers, slot extents and delta ordinals in their admitted order.
-;; : (-> PurePositivePlan AtomProjection PurePositivePlan)
-(def (project-component-plan plan project)
+(def (project-component-plan plan (project : :procedure)) => :vector
   (unless (gerbil-ascent-pure-positive-plan? plan)
     (error "ASCENT relation projection requires a pure positive plan"))
-  (def (project-header header)
+  (def (project-header (header : :vector))
     (let (fresh (vector-copy header))
       (vector-set! fresh 0 (project (vector-ref header 0))) fresh))
   (vector (map project-header (vector-ref plan 0))
@@ -264,17 +265,16 @@
 ;;; The collector gives every referenced relation one dense slot in first-use order.
 ;;; Descriptor projection preserves body/output order and restores original
 ;;; descriptors at emission, before coordinator budgets and merge credit.
-;; : (-> PositiveComponent ComponentLayout)
-(def (compile-component-layout component)
+(def (compile-component-layout component) => component-layout
   (let ((positions (make-hash-table-eqv)) (atoms (make-hash-table-eq))
         (originals (make-hash-table-eq)) (members #f) (rules #f))
     (let (slots
           (with-list-builder (collect!)
-            (def (slot! index)
+            (def (slot! (index : :fixnum))
               (or (hash-get positions index)
                   (let (local (hash-length positions))
                     (hash-put! positions index local) (collect! index) local)))
-            (def (project atom)
+            (def (project (atom : :vector))
               (or (hash-get atoms atom)
                   (let (local (vector-copy atom))
                     (vector-set! local 0 (slot! (vector-ref atom 0)))
@@ -294,7 +294,6 @@
 
 ;;; Native locked primitive operations protect publication; compilation runs
 ;;; outside the lock and contains no assignment-owned state.
-;; : (-> PositiveComponent ComponentLayout)
 (def (component-workspace-layout component)
   (or (hash-get +component-layouts+ component)
       (let (fresh (compile-component-layout component))
@@ -302,15 +301,13 @@
 
 ;;; Ready admission copies only referenced roots and sizes from the owner's cut.
 ;;; Persistent row spines are borrowed; both compact vector headers are transferred.
-;; : (-> PositiveComponent RowsVector Sizes CompactComponentSnapshot)
-(def (gerbil-ascent-component-snapshot component rows sizes)
+(def (gerbil-ascent-component-snapshot component (rows : :vector) (sizes : :vector)) => compact-component-snapshot
   (using (layout (component-workspace-layout component) :- component-layout)
     (make-compact-component-snapshot
       (vector-map (cut vector-ref rows <>) layout.slots)
       (vector-map (cut vector-ref sizes <>) layout.slots) layout)))
 
 ;; gerbil-ascent-run-positive-component!
-;; : (-> PositiveComponent ProgramSchema ComponentSnapshot Emit Checkpoint Void)
 ;; | doc m%
 ;;     Close one projected SCC. The coordinator transfers fresh root and size
 ;;     vectors once at ready admission; the worker never reads a live frontier.
@@ -326,8 +323,9 @@
 ;;     ;; => completes the assigned SCC before reporting terminal task completion
 ;;     ```
 ;;   %
-(def (gerbil-ascent-run-positive-component! component schema snapshot emit! checkpoint!
-                                             (source-read #f) (stable-membership? #f))
+(def (gerbil-ascent-run-positive-component! component (schema : :vector) snapshot
+                                            (emit! : :procedure) (checkpoint! : :procedure)
+                                            (source-read #f) (stable-membership? #f))
   (if (compact-component-snapshot? snapshot)
     (run-component-workspace! schema snapshot emit! checkpoint! source-read stable-membership?)
     (let (compact (gerbil-ascent-component-snapshot component (component-snapshot-rows snapshot)
@@ -348,8 +346,8 @@
 
 ;;; All mutable vectors and physical indexes use the assignment's dense namespace.
 ;;; Global descriptors return only through emission; predecessor inputs remain borrowed.
-;; : (-> ProgramSchema CompactComponentSnapshot Emit Checkpoint SourceRead Boolean Void)
-(def (run-component-workspace! schema (snapshot :- compact-component-snapshot) emit! checkpoint!
+(def (run-component-workspace! (schema : :vector) (snapshot :- compact-component-snapshot)
+                               (emit! : :procedure) (checkpoint! : :procedure)
                                source-read stable-membership?)
   (using (layout snapshot.layout :- component-layout)
   (let* ((all snapshot.rows)
@@ -435,7 +433,7 @@
         (when new? (rounds #f)))))))
 
 ;;; Frozen functional result. Only the admitted terminal Actor path calls it.
-(def (ordinal-runs next size direction checkpoint!)
+(def (ordinal-runs next (size : :fixnum) direction (checkpoint! : :procedure))
   (and direction (not (fx= direction 0))
        (cons direction
          (list->vector
@@ -450,7 +448,7 @@
                    (bounds (fx+ i 1)))))
              (collect! size))))))
 
-(def (export-ordinal-runs runs origins targets strides)
+(def (export-ordinal-runs (runs : :pair) origins targets strides)
   (let* ((direction (car runs)) (bounds (cdr runs))
          (count (fx- (vector-length bounds) 1))
          (active (make-s32vector count)))
@@ -501,7 +499,7 @@
                 (s32vector-set! active write run)
                 (gather (fx+ read step) (fx+ write step) output)))))))))
 
-(def (ordinal-visit-depth runs count checkpoint!)
+(def (ordinal-visit-depth (runs : :pair) (count : :fixnum) (checkpoint! : :procedure))
   (let* ((bounds (cdr runs)) (end (vector-length bounds)))
     (let scan ((i 1) (depth 0))
       (if (fx= i end)
@@ -548,7 +546,7 @@
           emit-fields)
         (emit (fx+ i step))))))
 
-(def (ordinal-affine-steps runs origins targets)
+(def (ordinal-affine-steps (runs : :pair) origins targets)
   (let/cc decline
     (let* ((bounds (cdr runs)) (count (fx- (vector-length bounds) 1))
            (steps (make-s64vector count)))
@@ -565,11 +563,12 @@
             (##s64vector-set! steps run gap)
             (next-run (fx+ run 1))))))))
 
-(def (visit-ordinal-run-fields! runs depths origins targets consume)
+(def (visit-ordinal-run-fields! (runs : :pair) (depths : :fixnum) origins targets (consume : :procedure))
   (visit-ordinal-run-fields runs depths origins targets (left right)
     (consume [] left right)))
 
-(def (make-functional-origin-lookup origins size low high checkpoint! reject)
+(def (make-functional-origin-lookup origins (size : :fixnum) (low : :fixnum) (high : :fixnum)
+                                    (checkpoint! : :procedure) (reject : :procedure)) => :procedure
   (let (extent (+ 1 (fx- high low)))
     (if (and (fixnum? extent) (<= extent (* 2 size)))
       (let (slots (make-s32vector extent -1))
@@ -594,7 +593,8 @@
             (fill (fx+ i 1))))
         (lambda (label) (hash-get positions label))))))
 
-(def (functional-distance-count next size room checkpoint! reject)
+(def (functional-distance-count next (size : :fixnum) (room : :real)
+                                (checkpoint! : :procedure) (reject : :procedure))
   (let ((lengths (make-s32vector size 0))
         (trail (make-s32vector size)))
     (let count ((i 0) (total 0))
@@ -617,7 +617,7 @@
           (when (> total room) (reject #f))
           (count (fx+ i 1) total))))))
 
-(def (ordinal-run-count bounds room checkpoint! reject)
+(def (ordinal-run-count (bounds : :vector) (room : :real) (checkpoint! : :procedure) (reject : :procedure))
   (let (end (vector-length bounds))
     (let count ((i 1) (total 0))
       (if (fx= i end) total
@@ -627,7 +627,8 @@
           (when (> total room) (reject #f))
           (count (fx+ i 1) total))))))
 
-(def (gerbil-ascent-functional-result-view rows size room checkpoint! (visit-binary #f))
+(def (gerbil-ascent-functional-result-view rows (size : :fixnum) (room : :real)
+                                           (checkpoint! : :procedure) (visit-binary #f))
   (and (<= 32 size #x7fffffff)
        (let/cc fallback
          (let ((origins (make-u64vector size)) (targets (make-u64vector size))
@@ -744,7 +745,7 @@ END-C
     (fx- (vector-ref bounds (fx+ run 1)) 1)
     (vector-ref bounds run)))
 
-(def (index-ordinal-terminals runs targets checkpoint!)
+(def (index-ordinal-terminals (runs : :pair) targets (checkpoint! : :procedure))
   (let* ((direction (car runs)) (bounds (cdr runs))
          (terminals (make-hash-table-eqv)))
     (let index ((run (fx- (vector-length bounds) 2)))
@@ -754,14 +755,16 @@ END-C
           (hash-update! terminals label (lambda (later) (cons run later)) [])
           (index (fx- run 1)))))))
 
-(def (ordinal-containing-run bounds edge)
+(def (ordinal-containing-run (bounds : :vector) (edge : :fixnum))
   (let search ((lo 0) (hi (fx- (vector-length bounds) 1)))
     (let (mid (fx+ lo (fxquotient (fx- hi lo) 2)))
       (cond ((fx< edge (vector-ref bounds mid)) (search lo mid))
             ((fx>= edge (vector-ref bounds (fx+ mid 1))) (search (fx+ mid 1) hi))
             (else mid)))))
 
-(def (collect-ordinal-target runs depths origins next origin-ordinal terminals target matches?)
+(def (collect-ordinal-target (runs : :pair) (depths : :fixnum) origins next
+                             (origin-ordinal : :procedure) (terminals :~ hash-table?)
+                             (target : :fixnum) (matches? : :procedure))
   (let* ((direction (car runs)) (bounds (cdr runs)) (forward? (fx> direction 0)))
     (def (stop run)
       (if forward?
@@ -810,7 +813,7 @@ END-C
 
 (defstruct functional-predecessors (heads siblings terminals) final: #t)
 
-(def (index-functional-predecessors targets next size)
+(def (index-functional-predecessors targets next (size : :fixnum))
   (let ((heads (make-s32vector size -1))
         (siblings (make-s32vector size -1))
         (terminals (make-hash-table-eqv)))
@@ -827,8 +830,9 @@ END-C
           (index (fx- edge 1)))))))
 
 (def (collect-functional-target (index :- functional-predecessors)
-                                origin-ordinal origins target matches?)
-  (def (prepend-incoming head frontier)
+                                (origin-ordinal : :procedure) origins (target : :fixnum)
+                                (matches? : :procedure))
+  (def (prepend-incoming (head : :fixnum) (frontier : :list))
     (let link ((edge head) (rows frontier))
       (if (fx< edge 0) rows
         (link (##s32vector-ref index.siblings edge) (cons edge rows)))))
@@ -847,7 +851,8 @@ END-C
                 (prepend-incoming (##s32vector-ref index.heads edge) previous)
                 (if (matches? origin target) (cons (list origin target) output) output)))))))))
 
-(def (make-functional-view origin-ordinal origins targets next size count runs depths terminals)
+(def (make-functional-view (origin-ordinal : :procedure) origins targets next
+                           (size : :fixnum) (count : :fixnum) runs depths terminals)
   ;; Each read advances one edge per live origin. Successor positions compact
   ;; stably in the current direction, then the next delta reverses that order.
   (defrule (gather origin target keep?)

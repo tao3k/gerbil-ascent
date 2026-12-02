@@ -10,7 +10,7 @@
         (only-in "datum.ss" reasoning-bounded-data? candidate-copy-pairs)
         (only-in "provenance.ss" positive-proof-nodes positive-proof-roots
                  proof-node-id proof-node-row))
-(export candidate-make-provenance-maintenance provenance-maintenance?
+(export provenance-maintenance candidate-make-provenance-maintenance provenance-maintenance?
         provenance-maintenance-rows candidate-provenance-withdraw!
         candidate-provenance-preview-withdraw candidate-provenance-compact
         provenance-maintenance-size candidate-provenance-heights
@@ -19,13 +19,12 @@
 
 ;;; Every phase reads the membership it owns, including tentative withdrawal
 ;;; and fresh height labels. A shared selector never borrows published state.
-;; : (forall (n) (-> NodeMembership n Boolean))
-;; : (-> NodeMembership NodeId Boolean)
-(def (live-node? membership id) (hash-get membership id))
+(def (live-node? (membership :~ hash-table?) id) => :boolean
+  (if (hash-get membership id) #t #f))
 
 ;;; One projection for compaction and observation. Preserve edge order and
 ;;; distinct source/rule alternatives; a live head alone is insufficient.
-(def (live-support-edges state probe!)
+(def (live-support-edges (state : provenance-maintenance) (probe! : :procedure))
   (let ((alive (provenance-maintenance-alive state))
         (removed (provenance-maintenance-removed state)))
     (filter (lambda (edge)
@@ -96,7 +95,7 @@
 ;;     ;; => private graph state, independent of certificate pair spines
 ;;     ```
 ;;   %
-(def (candidate-make-provenance-maintenance proof alternatives)
+(def (candidate-make-provenance-maintenance proof (alternatives : :list)) => provenance-maintenance
   (let ((rows (make-hash-table-eqv)) (alive (make-hash-table-eqv))
         (sources (make-hash-table)) (edges (candidate-copy-pairs alternatives)))
     (for-each
@@ -124,7 +123,7 @@
 ;;     ;; => detached rows before tentative state is published
 ;;     ```
 ;;   %
-(def (maintenance-rows state alive)
+(def (maintenance-rows (state : provenance-maintenance) (alive :~ hash-table?))
   (map (lambda (id) (candidate-copy-pairs (hash-ref (provenance-maintenance-rows-table state) id)))
        (filter (lambda (id) (live-node? alive id)) (provenance-maintenance-roots state))))
 

@@ -16,7 +16,7 @@
                  relational-session-prepare-replacements
                  relational-session-run relational-prepare-query))
 
-(export relational-op-open-retained
+(export relational-op-retained relational-op-open-retained
         relational-op-retained? relational-op-retained-rows
         relational-op-retained-input-label
         relational-op-retained-append! relational-op-retained-replace!
@@ -25,18 +25,18 @@
 (defstruct relational-op-retained
   (session fragment input-label output-label read-output replace-input replace-sources latest) final: #t)
 
-(def (row-difference left right)
+(def (row-difference (left : :list) (right : :list))
   (filter (lambda (row) (not (member row right))) left))
 
 (def (relational-op-retained-rows retained)
   (unless (relational-op-retained? retained)
     (error "expected a retained relational operator" retained))
-  ;; The prepared reader returns copied row spines from this completed solution.
-  ((relational-op-retained-read-output retained)
-   (relational-op-retained-latest retained)))
+  (using (retained :- relational-op-retained)
+    ;; The prepared reader returns copied row spines from this completed solution.
+    ((relational-op-retained-read-output retained)
+     (relational-op-retained-latest retained))))
 
 ;; relational-op-open-retained
-;;   : (-> RelationalTransform Rows Nat Nat Nat RelationalOpRetained)
 ;;   | doc m%
 ;;       Build and admit one transformer instance against a checked source.
 ;;       The initial solve completes before a source update is accepted.
@@ -53,7 +53,7 @@
 ;;       ```
 ;;     %
 (def (relational-op-open-retained transformer rows
-                                  input-limit derived-limit output-limit)
+                                  input-limit derived-limit output-limit) => relational-op-retained
   (unless (relational-transform? transformer)
     (error "expected a relation transformer" transformer))
   (let* ((input-label (gensym 'input))
@@ -84,17 +84,18 @@
 ;;; may consume input budget but produces an empty output delta.
 (def (relational-op-retained-append! retained row)
   (let (before (relational-op-retained-rows retained))
-    (relational-session-append-source!
-     (relational-op-retained-session retained)
-     (relational-op-retained-fragment retained)
-     (relational-op-retained-input-label retained) row)
-    (let* ((next
-            (relational-session-run
-             (relational-op-retained-session retained)))
-           (after
-            ((relational-op-retained-read-output retained) next)))
-      (set! (relational-op-retained-latest retained) next)
-      (values before after (row-difference after before)))))
+    (using (retained :- relational-op-retained)
+      (relational-session-append-source!
+       (relational-op-retained-session retained)
+       (relational-op-retained-fragment retained)
+       (relational-op-retained-input-label retained) row)
+      (let* ((next
+              (relational-session-run
+               (relational-op-retained-session retained)))
+             (after
+              ((relational-op-retained-read-output retained) next)))
+        (set! (relational-op-retained-latest retained) next)
+        (values before after (row-difference after before))))))
 
 ;;; Replace any subset of exported graph sources in one completed solve.
 ;;; Each entry is (source-label . checked-rows). The Session commits the
@@ -102,12 +103,13 @@
 (def (relational-op-retained-replace-sources! retained replacements)
   (unless (relational-op-retained? retained)
     (error "expected a retained relational operator" retained))
-  (let (before (relational-op-retained-rows retained))
-    (let (next
-          ((relational-op-retained-replace-sources retained) replacements))
-      (relational-op-retained-publish-replacement! retained before next))))
+  (using (retained :- relational-op-retained)
+    (let (before (relational-op-retained-rows retained))
+      (let (next
+            ((relational-op-retained-replace-sources retained) replacements))
+        (relational-op-retained-publish-replacement! retained before next)))))
 
-(def (relational-op-retained-publish-replacement! retained before next)
+(def (relational-op-retained-publish-replacement! (retained :- relational-op-retained) (before : :list) next)
   (let (after ((relational-op-retained-read-output retained) next))
     (set! (relational-op-retained-latest retained) next)
     (values before after
@@ -117,6 +119,7 @@
 ;;; The single-input replacement is the one-source form of the same
 ;;; transaction, including withdrawal and failure recovery.
 (def (relational-op-retained-replace! retained rows)
-  (let* ((before (relational-op-retained-rows retained))
-         (next ((relational-op-retained-replace-input retained) (list rows))))
-    (relational-op-retained-publish-replacement! retained before next)))
+  (let (before (relational-op-retained-rows retained))
+    (using (retained :- relational-op-retained)
+      (let (next ((relational-op-retained-replace-input retained) (list rows)))
+        (relational-op-retained-publish-replacement! retained before next)))))

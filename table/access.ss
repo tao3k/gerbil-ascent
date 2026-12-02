@@ -18,18 +18,15 @@
 ;;; Planner columns and lookup-key widths are admitted before physical access.
 ;;; A one-column index uses raw scalar keys in a native equal? table. Public
 ;;; provider keys remain lists, and custom receivers retain their own index.
-;; : (-> Index Rows Column Index)
-(def (extend-scalar-index! index rows column)
+(def (extend-scalar-index! (index :~ hash-table?) (rows : :list) (column : :fixnum))
   (gerbil-ascent-index-batch! index rows row (list-ref row column)))
 
 ;;; The engine selects this only for a canonical one-column physical index.
 ;;; Its scalar key is already evaluated; no list wrapper crosses this boundary.
-;; : (-> Index Value Rows)
-(def (gerbil-ascent-physical-index-single-rows index value)
+(def (gerbil-ascent-physical-index-single-rows (index :~ hash-table?) value)
   (or (hash-get index value) []))
 
-;; : (-> IndexProvider Rows Columns Index)
-(def (gerbil-ascent-physical-index-build provider rows columns)
+(def (gerbil-ascent-physical-index-build provider (rows : :list) (columns : :list))
   (if (gerbil-ascent-canonical-hash-index-provider? provider)
     (if (and (pair? columns) (null? (cdr columns)))
       (gerbil-ascent-index-order!
@@ -41,9 +38,7 @@
 
 ;; Capacity follows the number of distinct keys after a replacement.
 ;; Copy occupied values directly, including freshly owned bucket spines.
-;; : (forall (i) (-> i (Maybe Natural) i))
-;; : (-> NativeIndex (Maybe PriorKeyCount) NativeIndex)
-(def (compact-refilled-index index prior-keys)
+(def (compact-refilled-index (index :~ hash-table?) prior-keys)
   (let (keys (hash-length index))
     (if (and prior-keys (< (* 2 keys) prior-keys))
       (let (compact (make-hash-table size: (max 1 (- keys 1))))
@@ -67,7 +62,7 @@
 ;;     ;; => an index that owns no extra bucket pairs for these rows
 ;;     ```
 ;;   %
-(def (gerbil-ascent-source-scalar-index-write! index rows column
+(def (gerbil-ascent-source-scalar-index-write! (index :~ hash-table?) (rows : :list) (column : :fixnum)
                                              (building? #f) (prior-keys #f))
   (let ((current #f) (repeated? #f))
     (def (prepend entry)
@@ -108,7 +103,7 @@
 ;;     ;; => a singleton list containing the owned key 1 row
 ;;     ```
 ;;   %
-(def (gerbil-ascent-source-scalar-index-rows index key)
+(def (gerbil-ascent-source-scalar-index-rows (index :~ hash-table?) key)
   (let (entry (hash-get index key))
     (cond ((not entry) [])
           ((pair? (car entry)) entry)
@@ -129,14 +124,13 @@
 ;;     ;; => a compact native index with both rows in the key 0 bucket
 ;;     ```
 ;;   %
-(def (gerbil-ascent-refill-cleared-index! index rows columns prior-keys)
+(def (gerbil-ascent-refill-cleared-index! (index :~ hash-table?) (rows : :list) (columns : :list) prior-keys)
   (if (and (pair? columns) (null? (cdr columns)))
     (extend-scalar-index! index rows (car columns))
     (gerbil-ascent-index-extend! index rows columns))
   (gerbil-ascent-index-order! (compact-refilled-index index prior-keys)))
 
-;; : (-> IndexProvider Index Rows Columns Index)
-(def (gerbil-ascent-physical-index-extend! provider index rows columns)
+(def (gerbil-ascent-physical-index-extend! provider index (rows : :list) (columns : :list))
   (if (gerbil-ascent-canonical-hash-index-provider? provider)
     (if (and (pair? columns) (null? (cdr columns)))
       (extend-scalar-index! index rows (car columns))
@@ -144,8 +138,7 @@
     (gerbil-ascent-index-provider-extend! provider index
       (gerbil-ascent-index-row-snapshot rows) (list-copy columns))))
 
-;; : (-> IndexProvider Index Key Rows)
-(def (gerbil-ascent-physical-index-rows provider index key)
+(def (gerbil-ascent-physical-index-rows provider index (key : :list))
   (if (gerbil-ascent-canonical-hash-index-provider? provider)
     (if (and (pair? key) (null? (cdr key)))
       (gerbil-ascent-physical-index-single-rows index (car key))

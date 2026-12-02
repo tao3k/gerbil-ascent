@@ -13,7 +13,7 @@
         (only-in :std/list/list-builder with-list-builder)
         (only-in :gerbil-ascent/core/execution-control ascent-execution-checkpoint!)
         (only-in :clan/poo/object .o .ref))
-(export gerbil-ascent-publication-cache gerbil-ascent-publish-rows
+(export owned-publication ordered-row-cut gerbil-ascent-publication-cache gerbil-ascent-publish-rows
         gerbil-ascent-snapshot-rows gerbil-ascent-snapshot-sizes
         gerbil-ascent-result-observation gerbil-ascent-public-snapshot-rows
         gerbil-ascent-visit-snapshot! gerbil-ascent-make-published-result)
@@ -27,8 +27,8 @@
 ;; detached metadata and persistent row roots, never the live evaluator.
 (defstruct deferred-result (sizes materialize) final: #t)
 
-(def (gerbil-ascent-result-complete? result)
-  (or (deferred-result? result) (.ref result 'finished)))
+(def (gerbil-ascent-result-complete? result) => :boolean
+  (if (or (deferred-result? result) (.ref result 'finished)) #t #f))
 
 (def (gerbil-ascent-materialize-result result)
   (if (deferred-result? result) (force (deferred-result-materialize result)) result))
@@ -47,7 +47,7 @@
 
 ;; Return the old size and the new chronological rows, or #f if this
 ;; publication does not extend the previous one by an exact shared suffix.
-(def (ordered-row-cut-delta current (previous #f))
+(def (ordered-row-cut-delta (current :- ordered-row-cut) (previous #f))
   (let ((before (if previous (ordered-row-cut-size previous) 0))
         (tail (if previous (ordered-row-cut-root previous) [])))
     (let scan ((remaining (- (ordered-row-cut-size current) before))
@@ -59,16 +59,12 @@
         (scan (- remaining 1) (cdr rows) (cons (map identity (car rows)) added)))
        (else #f)))))
 
-;; : (forall (r p) (-> (Maybe p) r Symbol (Maybe Natural)))
-;; : (-> (Maybe OwnedPublication) EvaluationResult Symbol (Maybe Natural))
-(def (gerbil-ascent-publication-size publication completed name)
+(def (gerbil-ascent-publication-size publication completed (name : :symbol))
   (and (owned-publication? publication)
        (using (publication :- owned-publication)
          (and (eq? completed publication.result)
               (vector-ref publication.sizes (publication.position-of name))))))
 
-;; : (forall (r p) (-> (Maybe p) r (Maybe (-> Symbol [Row]))))
-;; : (-> (Maybe OwnedPublication) EvaluationResult (Maybe RowReader))
 (def (gerbil-ascent-publication-reader publication completed)
   (and (owned-publication? publication)
        (using (publication :- owned-publication)
@@ -77,12 +73,11 @@
                 (gerbil-ascent-snapshot-rows
                  (vector-ref publication.snapshots (publication.position-of name))))))))
 
-;; : (forall (n a r s o p e) (-> n a r s o o p Boolean Boolean (Or Boolean (Vector Boolean)) (Values e (Maybe (OwnedPublication e r)))))
-;; : (-> Names Arities SnapshotVector Sizes Representations Observation
-;;        NameResolver Boolean Boolean (Or Boolean (Vector Boolean)) Boolean
-;;        (Values EvaluationResult (Maybe OwnedPublication)))
-(def (gerbil-ascent-make-owned-result names arity snapshots sizes representations observation
-                                    position-of complete? session? (detach session?) (defer? #f))
+(def (gerbil-ascent-make-owned-result (names : :vector) (arity : :vector)
+                                    (snapshots : :vector) (sizes : :vector)
+                                    (representations : :list) (observation : :vector)
+                                    (position-of : :procedure) complete? session?
+                                    (detach session?) (defer? #f))
   (def (materialize)
     (gerbil-ascent-make-published-result names arity snapshots sizes
       representations observation position-of complete? detach))
@@ -92,7 +87,6 @@
     (values result (and session? (make-owned-publication result snapshots sizes position-of)))))
 
 ;; gerbil-ascent-publication-cache
-;;   : (-> Nat PublicationCache)
 ;;   | doc m%
 ;;       Allocate private root and promise vectors for one retained engine. The cache
 ;;       is never attached to a public result or shared across engines.
@@ -104,11 +98,10 @@
 ;;       ;; => private roots and ordered rows for two relations
 ;;       ```
 ;;     %
-(def (gerbil-ascent-publication-cache count)
+(def (gerbil-ascent-publication-cache (count : :fixnum)) => :vector
   (vector #f (make-vector count #f) (make-vector count #f)))
 
 ;; gerbil-ascent-publish-rows
-;;   : (-> RowsVector PublicationCache RowsVector)
 ;;   | doc m%
 ;;       Publish a fresh vector of lazy row snapshots and reuse a promise only when
 ;;       the engine's persistent row root is unchanged. Engine-owned append
@@ -122,13 +115,13 @@
 ;;       ;; => a fresh vector whose promise yields '((1) (2))
 ;;       ```
 ;;     %
-(def (gerbil-ascent-publish-rows all cache (sizes #f))
+(def (gerbil-ascent-publish-rows (all : :vector) (cache : :vector) (sizes #f))
   (let (snapshots (make-vector (vector-length all) []))
     (publish-index! all (vector-ref cache 1) (vector-ref cache 2) snapshots 0 sizes)
     snapshots))
 
-;; : (-> RowsVector RowsVector RowsVector RowsVector Nat Void)
-(def (publish-index! all roots ordered snapshots index sizes)
+(def (publish-index! (all : :vector) (roots : :vector) (ordered : :vector)
+                     (snapshots : :vector) (index : :fixnum) sizes)
   (when (< index (vector-length all))
     (let (rows (vector-ref all index))
       (unless (eq? rows (vector-ref roots index))
@@ -153,7 +146,6 @@
       (map (lambda (row) (map identity row)) stored) stored)))
 
 ;; gerbil-ascent-snapshot-sizes
-;;   : (-> Names SnapshotVector RelationSizes)
 ;;   | doc m%
 ;;       Read ordinary counts from the same memoized row views as rows-of.
 ;;       Name and snapshot vectors belong to this published result.
@@ -165,15 +157,13 @@
 ;;       ;; => '((item . 2))
 ;;       ```
 ;;     %
-(def (gerbil-ascent-snapshot-sizes names snapshots)
+(def (gerbil-ascent-snapshot-sizes (names : :vector) (snapshots : :vector))
   (map (lambda (name rows)
          (cons name (if (relation-view? rows) (relation-view-count rows)
                                 (length (gerbil-ascent-snapshot-rows rows)))))
        (vector->list names) (vector->list snapshots)))
 
-;; : (forall (a) (-> (Maybe Vector) Vector (Vector [a]) (Maybe Vector) Vector))
 ;; gerbil-ascent-result-observation
-;;   : (-> (Maybe AffectedRelations) Names ActiveStrata (Maybe RuleTicks) Observation)
 ;;   | doc m%
 ;;       Freeze execution path, reused names, plan count and observed timings.
 ;;       Published metadata retains no mutable frames, ticks or prior result.
@@ -185,7 +175,7 @@
 ;;       ;; => #(stratified-semi-naive () 0 #f)
 ;;       ```
 ;;     %
-(def (gerbil-ascent-result-observation affected names active rule-ticks)
+(def (gerbil-ascent-result-observation affected (names : :vector) (active : :vector) rule-ticks) => :vector
   (vector
    (if affected 'stratified-dependency-invalidation 'stratified-semi-naive)
    (if affected
@@ -200,8 +190,7 @@
 ;; Traverse one published cut with checked ordinal keys. Invocation-local row
 ;; spines keep callback mutation separate from retained roots. Frozen Providers
 ;; retain their indexed selection instead of forcing complete ordered export.
-;; : (-> RowSnapshot Natural Columns Key RowVisitor Void)
-(def (gerbil-ascent-visit-snapshot! snapshot width columns key consume
+(def (gerbil-ascent-visit-snapshot! snapshot (width : :fixnum) columns key (consume : :procedure)
                                     (fields? #f))
   (unless (and (list? columns) (list? key) (= (length columns) (length key))
                (andmap (lambda (column)
@@ -229,11 +218,10 @@
 ;; Result accessors close over one published cut, never an engine's mutable
 ;; relation buffers. Name resolution and immutable scalar contracts are supplied
 ;; by admission; callback row spines are copied by the snapshot visitor.
-;; : (-> Names Arities SnapshotVector Sizes Representations Observation
-;;        NameResolver Boolean Boolean EvaluationResult)
-(def (gerbil-ascent-make-published-result names arity snapshots sizes
-                                         representations observation position-of
-                                         complete? detach)
+(def (gerbil-ascent-make-published-result (names : :vector) (arity : :vector)
+                                          (snapshots : :vector) (sizes : :vector)
+                                          (representations : :list) (observation : :vector)
+                                          (position-of : :procedure) complete? detach)
   (.o (relation-names (vector->list names))
       (finished complete?)
       (evaluation-path (vector-ref observation 0))

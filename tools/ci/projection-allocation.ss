@@ -26,7 +26,7 @@
 (def stats (##exec-stats
   (lambda () (let loop ((left 256)) (unless (= left 0) (project) (loop (- left 1)))))))
 (##get-bytes-allocated! allocation 1)
-(def (stat key) (cdr (assq key stats)))
+(def (stat (key : :symbol)) (cdr (assq key stats)))
 (def reported (stat 'bytes-allocated))
 (def raw-start (inexact->exact (f64vector-ref allocation 0)))
 (def raw-end (inexact->exact (f64vector-ref allocation 1)))

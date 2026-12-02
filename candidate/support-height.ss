@@ -21,14 +21,14 @@
 ;;     ;; => a fresh table mapping live node 0 to height 0
 ;;     ```
 ;;   %
-(def (grounded-support-heights edges alive removed probe!)
+(def (grounded-support-heights (edges : :list) (alive :~ hash-table?) (removed :~ hash-table?) (probe! : :procedure))
   (let ((dependents (make-hash-table-eqv)) (heights (make-hash-table-eqv)) (pending []))
-    (def (improve! head next)
+    (def (improve! head (next : :fixnum))
       (let (prior (hash-get heights head))
         (when (or (not prior) (< next prior))
           (hash-put! heights head next)
           (set! pending (cons head pending)))))
-    (def (body-height inputs)
+    (def (body-height (inputs : :list))
       (let (maximum 0)
         (and (andmap (lambda (id)
                        (probe!)

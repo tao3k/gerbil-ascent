@@ -38,17 +38,17 @@
   canonical-validation-current?
   canonical-value-check-current?)
 
-;; : (-> Symbol Procedure PredicateContract)
-(def (slot-contract identity predicate)
+(def (slot-contract (identity : :symbol) (predicate : :procedure))
   (yuanxu-predicate-contract identity predicate))
 
 (def +symbol+ (slot-contract 'ascent/symbol symbol?))
 (def +arity+ (slot-contract 'ascent/arity
                            (lambda (value)
                              (and (exact-integer? value) (<= 0 value)))))
-(def (gerbil-ascent-fact-limit? value)
-  (or (eqv? value +inf.0)
-      (and (exact-integer? value) (> value 0))))
+(def (gerbil-ascent-fact-limit? value) => :boolean
+  (if (or (eqv? value +inf.0)
+          (and (exact-integer? value) (> value 0)))
+    #t #f))
 (def +fact-budget+
   (slot-contract 'ascent/fact-budget gerbil-ascent-fact-limit?))
 (def +rows+ (slot-contract 'ascent/rows list?))
@@ -69,14 +69,14 @@
                  (lambda (value)
                    (or (gerbil-ascent-canonical-set-storage-provider? value)
                        (element? GerbilAscentStorageProviderContract value)))))
-(def (term-kind? value)
-  (memq value '(variable wildcard literal expression pattern)))
+(def (term-kind? value) => :boolean
+  (if (memq value '(variable wildcard literal expression pattern)) #t #f))
 (def +term-kind+ (slot-contract 'ascent/term-kind term-kind?))
 (def +any+ (slot-contract 'ascent/value (lambda (_value) #t)))
 (def +plan+ (slot-contract 'ascent/clause-plan procedure?))
-;; : (-> Symbol PredicateContract)
-(def (clause-kind? expected value) (eq? value expected))
-(def (clause-kind-contract kind)
+(def (clause-kind? (expected : :symbol) value) => :boolean
+  (if (eq? value expected) #t #f))
+(def (clause-kind-contract (kind : :symbol))
   (slot-contract 'ascent/clause-kind (cut clause-kind? kind <>)))
 
 ;;; Relation shape checks arity, source rows, and physical providers before
@@ -127,7 +127,7 @@
 ;; existing direct instance instrumentation used by the semantic cost control.
 ;; This caches descriptor identity only, never the result for an input value.
 ;; BEGIN GENERATED PREPARATION METADATA-GUARD
-(def (canonical-metadata-current? contract slots)
+(def (canonical-metadata-current? contract (slots : :list)) => :procedure
   (let* ((fields (.ref contract 'responsibilities))
          (descriptors (cons contract (map (cut .ref fields <>) slots)))
          ;; Revisions are pure identity reads. A shared field descriptor (for
@@ -143,11 +143,11 @@
            (andmap (lambda (slot descriptor) (eq? (.ref/cached fields slot) descriptor)) slots (cdr descriptors))
            (andmap (lambda (descriptor classifier) (eq? (.ref/cached descriptor '.classify) classifier))
                    descriptors classifiers)))))
-(def (canonical-value-member contract view slots)
+(def (canonical-value-member contract view (slots : :list)) => :procedure
   (let (current? (canonical-value-check-current? contract slots))
     (lambda (value)
       (if (current?) (element? view value) (element? contract value)))))
-(def (canonical-validation-current? contract slots)
+(def (canonical-validation-current? contract (slots : :list)) => :procedure
   (let* ((fields (.ref contract 'responsibilities))
          (descriptors (delete-duplicates/hash (map (cut .ref fields <>) slots) table: (make-hash-table-eq)))
          (missing (gensym 'missing-validation-protocol))
@@ -167,8 +167,7 @@
                      (.ref/cached (vector-ref entry 0) (vector-ref entry 1) missing-default))) entries))))
 ;;; Capture metadata/method identities for a callback-free compatible value view.
 ;;; The caller proves view compatibility; this predicate never admits a value.
-;; : (-> Contract [Symbol] (-> Boolean))
-(def (canonical-value-check-current? contract slots)
+(def (canonical-value-check-current? contract (slots : :list)) => :procedure
   (let ((metadata? (canonical-metadata-current? contract slots))
         (protocol? (canonical-validation-current? contract slots)))
     (lambda () (and (metadata?) (protocol?)))))

@@ -28,11 +28,11 @@
 ;;; Admit the named procedure protocol as one responsibility. Separate identical
 ;;; per-slot evidence trees add construction cost without richer method types.
 ;;; Every method is still required and checked before this owner escapes.
-;; : (-> SchemeValue Boolean)
-(def (withdrawal-operations? candidate)
-  (and (object? candidate)
-       (andmap (lambda (slot) (and (.slot? candidate slot) (procedure? (.ref candidate slot))))
-               '(.observe .withdraw .compact .support-size .heights))))
+(def (withdrawal-operations? candidate) => :boolean
+  (if (and (object? candidate)
+           (andmap (lambda (slot) (and (.slot? candidate slot) (procedure? (.ref candidate slot))))
+                   '(.observe .withdraw .compact .support-size .heights)))
+    #t #f))
 
 ;;; Boundary: Only validated withdrawal operations are published.
 ;;; Invariant: The contract does not turn bounded provenance into complete evidence.
@@ -44,20 +44,17 @@
                     withdrawal-operations? (lambda (_v _c) []))))
 
 ;;; Copy source identity as well as declaration spines: strings are mutable.
-;; : (-> ReasoningSnapshot Nat SourceDeclarations ReasoningSnapshot)
-(def (owned-snapshot source generation declarations)
+(def (owned-snapshot source (generation : :integer) (declarations : :list))
   (let (id (reasoning-snapshot-identity source))
     (reasoning-source-snapshot (if (string? id) (string-copy id) id)
                               generation declarations)))
 
 ;;; One accessor owns the private relation-to-token list representation.
-;; : (-> OccurrenceMap Symbol SourceTokens)
-(def (source-tokens occurrences name) (cdr (assq name occurrences)))
+(def (source-tokens (occurrences : :list) (name : :symbol)) (cdr (assq name occurrences)))
 
 ;;; Selectors refer to one-based occurrences in the CURRENT source cut. All
 ;;; selectors are checked before removal; duplicate row values remain distinct.
-;; : (-> ReasoningSnapshot OccurrenceMap SourceOccurrences (Values ReasoningSnapshot OccurrenceMap SourceOccurrences))
-(def (withdraw-source-cut source occurrences selectors)
+(def (withdraw-source-cut source (occurrences : :list) selectors)
   (unless (and (reasoning-bounded-data? selectors 131072 128)
                (list? selectors) (pair? selectors))
     (error "withdrawal requires a nonempty occurrence batch"))
@@ -129,8 +126,7 @@
       ;; The native dynamic lock releases on exceptions and continuation exits.
       ;; Reject the owning thread before waiting on its nonrecursive mutex.
       ;; Other callers wait, then validate against the state they actually own.
-      ;; : (forall (a) (-> (-> a) a))
-      (def (serialized call)
+      (def (serialized (call : :procedure))
         (when (eq? (mutex-state gate) (current-thread))
           (error "reentrant withdrawal owner call"))
         (with-dynamic-lock gate call))

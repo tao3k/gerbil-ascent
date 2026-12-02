@@ -15,8 +15,7 @@
 (export candidate-finite-program-fingerprint
         candidate-positive-program-fingerprint)
 
-;; : (-> CandidateEntry IdentityEntry)
-(def (entry-datum entry)
+(def (entry-datum (entry : :vector))
   (list (vector-ref entry 0) (vector-ref entry 1) (vector-ref entry 2)))
 
 ;; : (-> InspectedCandidate ProgramIdentityDatum)
@@ -27,8 +26,7 @@
         (vector-ref (reasoning-candidate-query spec) 0)
         (reasoning-candidate-limits spec)))
 
-;; : (-> ProgramIdentityDatum Digest)
-(def (datum-fingerprint datum)
+(def (datum-fingerprint (datum : :list))
   (hex-encode
    (sha256
     (string->utf8

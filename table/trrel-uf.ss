@@ -35,14 +35,14 @@
                             (vector-set! vertices rank left)
                             (scan rest (+ rank 1) right))))
                     (else #f))))))))
-(def (rebuild-predecessors! group roots)
+(def (rebuild-predecessors! (group : uf-group) (roots : :list))
   (for-each (lambda (n) (set! (uf-node-predecessors n) (make-hash-table-eq))) roots)
   (for-each (lambda (n)
     (reach-for-each (lambda (target _)
       (set! (uf-node-predecessors target) (reach-put! (uf-node-predecessors target) n group))) (uf-node-reach n))) roots))
 ;; The group owns its newest-first roster. The unchanged suffix predates
 ;; every retired root; splice only the freshly allocated prefix onto it.
-(def (prune-cycle-roots roots oldest)
+(def (prune-cycle-roots (roots : :list) (oldest : :fixnum))
   (let loop ((remaining roots) (kept []))
     (match remaining
       ([] (reverse! kept))
@@ -56,8 +56,7 @@
 ;; to the winner. Remove loser keys from the winner first. Its two remaining
 ;; rows then name exactly the external owners to update, without scanning
 ;; the group or allocating a copy of either adjacency row.
-;; : (-> UfGroup [UfNode] [UfNode] Void)
-(def (merge-cycle! group roots cycle)
+(def (merge-cycle! (group : uf-group) (roots : :list) (cycle : :list))
   (let* ((winner (foldl (lambda (node best)
                          (if (> (uf-node-size node) (uf-node-size best)) node best))
                        (car cycle) (cdr cycle)))
@@ -124,14 +123,15 @@
 ;; The source owner has admitted every prefix on a fresh group. The open
 ;; chain's arcs all disappear at closure. Build the same singleton roster
 ;; and let the ordinary collapse choose the winner and merge its members.
-(def (gerbil-ascent-trrel-uf-commit-source-cycle! groups vertices)
+(def (gerbil-ascent-trrel-uf-commit-source-cycle! (groups :~ hash-table?) (vertices : :vector))
   (let* ((width (vector-length vertices))
          (indexed? (> width 64))
          (nodes (make-hash-table size: width)))
-    (def (birth rank order)
-      (let* ((value (vector-ref vertices rank)) (node (fresh value order indexed?)))
-        (hash-put! nodes value node)
-        node))
+    (def (birth (rank : :fixnum) (order : :fixnum)) => uf-node
+      (let (value (vector-ref vertices rank))
+        (using (node (fresh value order indexed?) :- uf-node)
+          (hash-put! nodes value node)
+          node)))
     (let* ((first (birth 0 2))
            (second (birth 1 1))
            (roots (let build ((rank 2) (roots (list first second)))
@@ -141,9 +141,7 @@
       (merge-cycle! group roots roots)
       (hash-put! groups '(2 #f) group))))
 
-;; : (forall (a) (-> UfState Row Natural (-> [Rectangle] Natural Natural a) a))
-;; : (-> UfState Row Natural FrontierPublisher Publication)
-(def (admit-insertion! groups row budget finish (rectangles? #t))
+(def (admit-insertion! (groups :~ hash-table?) (row : :list) (budget : :integer) (finish : :procedure) (rectangles? #t))
   (let* ((width (length row))
          (_ (unless (memq width '(2 3))
               (error "ASCENT trrel requires two or three columns" row)))
@@ -163,8 +161,7 @@
         (finish [] 0 0))
       (insert-components! groups (make-uf-insertion group-key group row left-node right-node a b) budget finish rectangles?))))
 
-;; : (-> UfState Row Natural FrozenView)
-(def (gerbil-ascent-trrel-uf-insert! groups row budget)
+(def (gerbil-ascent-trrel-uf-insert! (groups :~ hash-table?) (row : :list) (budget : :integer))
   (admit-insertion! groups row budget gerbil-ascent-rectangle-view))
 
 ;; gerbil-ascent-trrel-uf-replay-insert!
@@ -181,7 +178,7 @@
 ;;     ;; => emits the same ordered rows as its frozen injection frontier
 ;;     ```
 ;;   %
-(def (gerbil-ascent-trrel-uf-replay-insert! groups row budget writer)
+(def (gerbil-ascent-trrel-uf-replay-insert! (groups :~ hash-table?) (row : :list) (budget : :integer) (writer : :procedure))
   (admit-insertion! groups row budget
     (lambda (blocks count _units)
       (let (emit (writer count))
@@ -189,9 +186,7 @@
 
 ;; Admission dispatch precedes rectangle planning. This branch alone owns
 ;; preflight and commit; an existing closure fact never enters the product scan.
-;; : (forall (a) (-> UfState UfInsertion Natural (-> [Rectangle] Natural Natural a) Boolean a))
-;; : (-> UfState UfInsertion Natural FrontierPublisher Boolean Publication)
-(def (insert-components! groups admission budget finish rectangles?)
+(def (insert-components! (groups :~ hash-table?) (admission : uf-insertion) (budget : :integer) (finish : :procedure) rectangles?)
   (with (((uf-insertion group-key group row left-node right-node a b) admission))
   (let* ((width (car group-key)) (nodes (uf-group-nodes group))
          (pair (if (= width 3) (cdr row) row)) (left (car pair)) (right (cadr pair))
@@ -341,8 +336,7 @@
     ;; The descriptor accumulator is private; member spines are persistent.
     (let (units (length added)) (finish (reverse! added) needed units)))))
 ;; Physical structure counts, not whole-engine memory or allocator receipts.
-;; : (-> UfState (Vector Natural))
-(def (gerbil-ascent-trrel-uf-observation groups)
+(def (gerbil-ascent-trrel-uf-observation (groups :~ hash-table?)) => :vector
   (let ((nodes 0) (components 0) (arcs 0))
     (hash-for-each (lambda (_ g)
       (set! nodes (+ nodes (hash-length (uf-group-nodes g))))
@@ -355,8 +349,7 @@
 ;; Fields: sparse entries, occupied words, packed arcs, live registry keys,
 ;; bitmap payload bytes and registry backing-vector slots (including holes).
 ;; Both forward and reverse adjacency are counted; the registry is counted once.
-;; : (-> UfState (Vector Natural))
-(def (gerbil-ascent-trrel-uf-resource-observation groups)
+(def (gerbil-ascent-trrel-uf-resource-observation (groups :~ hash-table?)) => :vector
   (let ((sparse 0) (chunks 0) (packed 0) (registry 0) (bytes 0) (slots 0))
     (def (account table)
       (when table
@@ -392,7 +385,7 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (gerbil-ascent-trrel-uf-validate groups)
+(def (gerbil-ascent-trrel-uf-validate (groups :~ hash-table?)) => :boolean
   (def (require! ok message) (unless ok (error message)))
   (def (unique? values same?)
     (match values
@@ -462,16 +455,14 @@
   #t)
 
 ;; Explicit public frontier export preserves the original kernel API/order.
-;; : (-> UfState Rows Rows Row Natural Rows)
-(def (gerbil-ascent-trrel-uf-extension groups _all _pending row budget)
+(def (gerbil-ascent-trrel-uf-extension (groups :~ hash-table?) _all _pending (row : :list) (budget : :integer))
   (gerbil-ascent-view-rows (gerbil-ascent-trrel-uf-insert! groups row budget)))
 ;; Freeze root membership and reach into disjoint component rectangles. No
 ;; parent link or mutable reach table survives in the published representation.
 ;;; Snapshot target axes in the same order as the descriptor writer: source
 ;;; diagonal first, then compact birth order. Only the new right spine is owned;
 ;;; member spines remain persistent and frozen records retain no mutable nodes.
-;; : (-> UfState Boolean FrozenView)
-(def (freeze-singleton-axis left reach slots)
+(def (freeze-singleton-axis (left : frozen-members) (reach : compact-reach) (slots : :vector))
   (let ((rights []) (mass 0))
     (def (capture record)
       (using (right record :- frozen-members)
@@ -480,7 +471,7 @@
     (capture left)
     (compact-reach-for-each-id (lambda (id) (capture (vector-ref slots id))) reach)
     (values (reverse! rights) mass)))
-(def (gerbil-ascent-trrel-uf-freeze groups (indexed? #t))
+(def (gerbil-ascent-trrel-uf-freeze (groups :~ hash-table?) (indexed? #t))
   (let ((blocks []) (count 0) (units 0))
     ;; Sparse adjacency already names live roots directly. The owner
     ;; supplies a stable read and only member spines escape this traversal.
@@ -563,8 +554,7 @@
 (def gerbil-ascent-trrel-uf-frontier-extension gerbil-ascent-trrel-uf-insert!)
 (def gerbil-ascent-trrel-uf-snapshot gerbil-ascent-trrel-uf-freeze)
 (def gerbil-ascent-trrel-uf-view-count relation-view-count)
-;; : (-> FrozenView RowWriter Void)
-(def (gerbil-ascent-trrel-uf-view-for-each view consume)
+(def (gerbil-ascent-trrel-uf-view-for-each view (consume : :procedure))
   (gerbil-ascent-for-each-row consume view))
 ;; : (-> FrozenView Columns Key Rows)
 (def (gerbil-ascent-trrel-uf-view-lookup view columns key)
@@ -588,5 +578,5 @@
 ;;     ;; => 3
 ;;     ```
 ;;   %
-(def (gerbil-ascent-trrel-uf-count-insert! groups row budget)
+(def (gerbil-ascent-trrel-uf-count-insert! (groups :~ hash-table?) (row : :list) (budget : :integer))
   (admit-insertion! groups row budget (lambda (_blocks count _units) count) #f))

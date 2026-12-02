@@ -30,7 +30,7 @@
 ;;     ;; => a private plan without evidence or source rows
 ;;     ```
 ;;   %
-(def (prepare-stratified-rule rule)
+(def (prepare-stratified-rule (rule : :vector))
   (with (#(head body label) rule)
     (let (known (make-hash-table-eq size: (length body)))
       (make-stratified-rule (car head)
@@ -58,9 +58,7 @@
 
 ;;; Fuse required-binding admission with ordered rendering. A missing binding
 ;;; returns false before a row escapes; literal and false values remain distinct.
-;; : (forall (row) (-> (Head row) (-> Bindings (Maybe row))))
-;; : (-> InspectedHead CheckedHeadRenderer)
-(def (prepare-stratified-head head)
+(def (prepare-stratified-head (head : :list))
   (foldr
    (lambda (term next)
      (if (candidate-variable? term)

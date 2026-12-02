@@ -8,7 +8,7 @@
 ;;; by vector-length, including the final count sentinel. Checked fx operations
 ;;; apply only to these dense traversal counters, never to caller edge labels.
 (import (only-in "scc-state.ss" gerbil-ascent-scc-state))
-(export gerbil-ascent-graph-components gerbil-ascent-graph-components/checkpoint
+(export graph-frame gerbil-ascent-graph-components gerbil-ascent-graph-components/checkpoint
         gerbil-ascent-graph-components/borrowed gerbil-ascent-graph-components/packed
         gerbil-ascent-graph-components/packed-boundary
         gerbil-ascent-graph-close!)
@@ -16,8 +16,6 @@
 (defstruct graph-frame (node remaining parent) final: #t)
 
 ;; gerbil-ascent-graph-close!
-;;   : (-> (Vector [Nat]) (Vector Boolean) Void)
-;;   : (-> DenseAdjacency (Vector Boolean) Void)
 ;;   | doc m%
 ;;       Close an invocation-owned selection over read-only dense adjacency.
 ;;       Mark before enqueue so cycles and repeated edges visit a vertex once.
@@ -32,13 +30,13 @@
 ;;       ;; => #(#t #t)
 ;;       ```
 ;;     %
-(def (gerbil-ascent-graph-close! successors selected)
+(def (gerbil-ascent-graph-close! (successors : :vector) (selected : :vector))
   (let ((count (vector-length selected)) (pending []))
     (let seed ((index 0))
       (when (< index count)
         (when (vector-ref selected index) (set! pending (cons index pending)))
         (seed (+ index 1))))
-    (def (enqueue target)
+    (def (enqueue (target :- :fixnum))
       (unless (vector-ref selected target)
         (vector-set! selected target #t)
         (set! pending (cons target pending))))
@@ -51,8 +49,6 @@
          (visit))))))
 
 ;; gerbil-ascent-graph-components
-;;   : (-> (Vector [Nat]) [[Nat]])
-;;   : (-> DenseAdjacency SourceOrderedComponents)
 ;;   | doc m%
 ;;       Partition dense vertex IDs into strongly connected components.
 ;;       Every inter-component edge points from an earlier to a later
@@ -67,10 +63,10 @@
 ;;       ;; => ((0 1) (2))
 ;;       ```
 ;;     %
-(def (gerbil-ascent-graph-components successors)
+(def (gerbil-ascent-graph-components (successors : :vector))
   (gerbil-ascent-graph-components/checkpoint successors #f))
 
-(def (gerbil-ascent-graph-components/checkpoint successors checkpoint!)
+(def (gerbil-ascent-graph-components/checkpoint (successors : :vector) checkpoint!)
   (let* ((count (vector-length successors))
          (next-index 0)
          (indices (make-vector count #f))
@@ -79,7 +75,7 @@
          (components []))
     ;; A frame holds the vertex and the unvisited suffix of its adjacency
     ;; list. It belongs to this invocation; caller-owned edges stay immutable.
-    (def (enter node frames)
+    (def (enter (node :- :fixnum) frames) => graph-frame
       (let (index next-index)
         (set! next-index (fx+ next-index 1))
         (vector-set! indices node index)
@@ -88,9 +84,9 @@
       (make-graph-frame node (vector-ref successors node) frames))
     ;; indices doubles as DFS state: #f is unseen, a fixnum is on the SCC
     ;; stack, and #t is completed. A completed vertex has no discovery index.
-    (def (lower! node index)
+    (def (lower! (node :- :fixnum) (index :- :fixnum))
       (vector-set! lowlinks node (fxmin (vector-ref lowlinks node) index)))
-    (def (finish node)
+    (def (finish (node :- :fixnum))
       (when (fx= (vector-ref lowlinks node) (vector-ref indices node))
         (let pop ((members []))
           (with ([member . rest] stack)
@@ -102,7 +98,7 @@
                 (pop collected)))))))
     ;; Each transition returns the next frame. The private record replaces
     ;; the positional pair-of-pairs and owns only its remaining edge suffix.
-    (def (advance node remaining (frame :- graph-frame))
+    (def (advance (node :- :fixnum) (remaining :- :pair) (frame :- graph-frame))
       (with ([neighbor . rest] remaining)
         (set! frame.remaining rest)
         (let (index (vector-ref indices neighbor))
@@ -110,13 +106,13 @@
             (enter neighbor frame)
             frame
             (begin (lower! node known) frame)))))
-    (def (leave node parent)
+    (def (leave (node :- :fixnum) parent)
       (finish node)
       (when parent
         (using (parent :- graph-frame)
           (lower! parent.node (vector-ref lowlinks node))))
       parent)
-    (def (traverse root)
+    (def (traverse (root :- :fixnum))
       (let walk ((frame (enter root #f)))
         (when frame
           (when checkpoint! (checkpoint!))
@@ -147,12 +143,12 @@
          (clock 0) (followers 0) (components []))
     (unless (and (fixnum? infinity) (<= infinity #xffffffff))
       (error "ASCENT SCC discovery extent" count))
-    (def (enter! node parent)
+    (def (enter! (node :- :fixnum) (parent :- :fixnum))
       (set! clock (fx+ clock 2))
       (u32vector-set! lows node clock)
       (u32vector-set! links node parent)
       clock)
-    (def (retire! leader low)
+    (def (retire! (leader :- :fixnum) (low :- :fixnum))
       (let pop ((members []))
         (let (member (fx- followers 1))
           (if (and (not (fx= followers 0))
@@ -165,10 +161,10 @@
             (begin
               (u32vector-set! lows leader infinity)
               (set! components (cons (cons leader members) components)))))))
-    (def (visit node low)
+    (def (visit (node :- :fixnum) (low :- :fixnum))
       (let (row (vector-ref successors node))
         (walk node row (start row) (bound row) low)))
-    (def (walk node row cursor end low)
+    (def (walk (node :- :fixnum) row cursor end (low :- :fixnum))
       (checkpoint!)
       (if (more? cursor end)
         (let* ((next (target row cursor))
@@ -197,7 +193,7 @@
               (observe! p node leader?)
               (walk p parent-row (load resume p) (bound parent-row)
                 (if (and (not leader?) (fx< low prior)) (fxior low 1) prior)))))))
-    (def (visit-root! root)
+    (def (visit-root! (root :- :fixnum))
       (checkpoint!)
       (when (fx= (u32vector-ref lows root) 0)
         (visit root (enter! root 0))
@@ -218,22 +214,24 @@
   (defrule (bound row) #f)
   (defrule (more? cursor end) (pair? cursor))
   (defrule (target row cursor) (car cursor))
-  (borrowed-components successors checkpoint! selected
-    make-vector vector-set! vector-ref start bound more? target cdr ignore-boundary!))
+  (using ((successors : :vector) (checkpoint! : :procedure))
+    (borrowed-components successors checkpoint! selected
+      make-vector vector-set! vector-ref start bound more? target cdr ignore-boundary!)))
 
 (defrule (ignore-boundary! source target retired?) (void))
 
 (def (gerbil-ascent-graph-components/packed successors checkpoint! (selected #f))
   (defrule (start row) 0)
   (defrule (advance cursor) (fx+ cursor 1))
-  (borrowed-components successors checkpoint! selected
-    make-u32vector u32vector-set! u32vector-ref
-    start u16vector-length fx< u16vector-ref advance ignore-boundary!))
+  (using ((successors : :vector) (checkpoint! : :procedure))
+    (borrowed-components successors checkpoint! selected
+      make-u32vector u32vector-set! u32vector-ref
+      start u16vector-length fx< u16vector-ref advance ignore-boundary!)))
 
 ;; Capture an exact subset of raw arrows. The complementary observations
 ;; only need their ordinal envelope in the selected extent. A packed
 ;; list avoids a full-domain vector of mostly empty capture rows.
-(def (gerbil-ascent-graph-components/packed-boundary successors checkpoint! selected)
+(def (gerbil-ascent-graph-components/packed-boundary (successors : :vector) (checkpoint! : :procedure) (selected : :list))
   (let* ((count (vector-length successors)) (overflow (fx+ count 1))
          (first count) (last 0))
     (for-each (lambda (v)
@@ -251,7 +249,7 @@
           (let (at (fx- active first))
             (u16vector-set! minimum at low)
             (u16vector-set! maximum at high))))
-      (def (select! source)
+      (def (select! (source :- :fixnum))
         (spill!)
         (set! active source)
         (let (at (fx- source first))

@@ -12,8 +12,6 @@
 ;;; keeps explicit candidate pairs and required groups, including empty groups.
 ;;; A missing group blocks publication; no required groups is vacuously true
 ;;; only inside the caller's finite candidate relation.
-;; : (forall (v scope group) (-> [(Pair v v)] [(Pair scope v)] [(Pair scope v)] [(Pair scope v)] [(Triple scope v v)] [(Tuple group)] [(Pair group scope)] [(Pair v v)] Integer Integer Integer Program))
-;; : (-> EdgeRows ScopedStarts ScopedTargets ScopedBlocked ScopedDirect RequiredGroups GroupMembers CandidatePairs InputBudget FactBudget OutputBudget Program)
 (def (gerbil-ascent-scoped-composition-program edges starts targets blocked direct
         required members candidates
         (input-budget 10000) (fact-budget 10000) (output-budget 20000))
@@ -25,12 +23,12 @@
 ;;; Compose an admitted declaration tree exposing branch_answer(scope,s,t).
 ;;; Preserve producer budgets and source handles; the ordinary Program contract
 ;;; and admission own relation collisions, arities and stratification.
-;; : (forall (v scope group) (-> Program [(Tuple group)] [(Pair group scope)] [(Pair v v)] Program))
-;; : (-> Program RequiredGroups GroupMembers CandidatePairs Program)
 (def (gerbil-ascent-compose-scoped-program base required members candidates)
   (let ((g (gerbil-ascent-variable 'group)) (scope (gerbil-ascent-variable 'scope))
         (s (gerbil-ascent-variable 's)) (t (gerbil-ascent-variable 't)))
-    (def (a name . terms) (gerbil-ascent-atom name terms))
+    (def (a name . terms)
+      (using ((name : :symbol))
+        (gerbil-ascent-atom name terms)))
     (gerbil-ascent-program
       (append (.ref base 'relations)
         (list (gerbil-ascent-relation 'group_required 1 required)
@@ -62,8 +60,6 @@
 ;;; A normalized request compiles the entire P -> N -> C/D chain. Publication
 ;;; keeps a distance pointer for every required-group support of a final answer;
 ;;; mask_predecessor reconstructs its shortest path by decreasing that distance.
-;; : (forall (v scope group) (-> [(Tuple v)] [(Pair v v)] [(Pair scope v)] [(Pair scope v)] [(Pair scope v)] [(Tuple group)] [(Pair group scope)] [(Pair v v)] Integer Integer Integer Integer Program))
-;; : (-> VertexRows EdgeRows ScopedStarts ScopedTargets ScopedBlocked RequiredGroups GroupMembers CandidatePairs HopLimit InputBudget FactBudget OutputBudget Program)
 (def (gerbil-ascent-scoped-query-program vertices edges starts targets blocked required members candidates hops
         (input-budget 10000) (fact-budget 10000) (output-budget 20000))
   (let* ((base (gerbil-ascent-compose-scoped-program
@@ -73,7 +69,9 @@
          (g (gerbil-ascent-variable 'group)) (scope (gerbil-ascent-variable 'scope))
          (s (gerbil-ascent-variable 's)) (t (gerbil-ascent-variable 't))
          (k (gerbil-ascent-variable 'k)))
-    (def (a name . terms) (gerbil-ascent-atom name terms))
+    (def (a name . terms)
+      (using ((name : :symbol))
+        (gerbil-ascent-atom name terms)))
     (gerbil-ascent-program
       (append (.ref base 'relations) (list (gerbil-ascent-relation 'answer_trace 5 [])))
       (append (.ref base 'rules)
@@ -85,12 +83,8 @@
 ;;; Reconstruct one shortest producer path from a completed published cut.
 ;;; Scope admission is carried by answer_trace; an unmasked producer path alone
 ;;; is not evidence that its endpoint pair survived any particular scope.
-;; : (forall (v) (-> EvaluationResult v v (Maybe [v])))
-;; : (-> EvaluationResult Vertex Vertex OptionalPath)
 
 ;; gerbil-ascent-scoped-query-path
-;; : (forall (v) (-> EvaluationResult v v (Maybe [v])))
-;; : (-> EvaluationResult Vertex Vertex OptionalPath)
 ;; | doc m%
 ;;     Read a shortest path only from a complete published scoped result.
 ;;
@@ -104,17 +98,18 @@
 (def (gerbil-ascent-scoped-query-path result s t)
   (unless (.ref result 'finished) (error "ASCENT scoped query path requires completed execution"))
   (let ((visit (.ref result 'visit-rows)) (distance #f))
-    (visit 'mask_shortest '(0 1) (list s t) (lambda (row) (set! distance (caddr row))))
-    (and distance
-      (let ((target t) (path (list t)))
-        (do ((remaining distance (- remaining 1)))
-            ((zero? remaining)
-             (unless (equal? s target)
-               (error "ASCENT scoped query path has invalid zero-hop root"))
-             path)
-          (let (previous #f)
-            (visit 'mask_predecessor '(0 2 3) (list s target remaining)
-              (lambda (row) (unless previous (set! previous (list (cadr row))))))
-            (unless previous (error "ASCENT scoped query path is missing a predecessor"))
-            (set! target (car previous))
-            (set! path (cons target path))))))))
+    (using ((visit :- :procedure))
+      (visit 'mask_shortest '(0 1) (list s t) (lambda (row) (set! distance (caddr row))))
+      (and distance
+        (let ((target t) (path (list t)))
+          (do ((remaining distance (- remaining 1)))
+              ((zero? remaining)
+               (unless (equal? s target)
+                 (error "ASCENT scoped query path has invalid zero-hop root"))
+               path)
+            (let (previous #f)
+              (visit 'mask_predecessor '(0 2 3) (list s target remaining)
+                (lambda (row) (unless previous (set! previous (list (cadr row))))))
+              (unless previous (error "ASCENT scoped query path is missing a predecessor"))
+              (set! target (car previous))
+              (set! path (cons target path)))))))))

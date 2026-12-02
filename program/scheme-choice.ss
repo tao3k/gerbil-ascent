@@ -17,7 +17,7 @@
                  rbtree-remove! rbtree-empty? rbtree-for-each rbtree->list)
         (only-in :std/error deferror-class))
 
-(export make-relational-choice-head lower-relational-choice-program
+(export relational-choice-head relational-choice-offer choice-constraint choice-entry choice-step choice-parent relational-choice-program choice-measurement make-relational-choice-head lower-relational-choice-program
         relational-choice-solve RelationalChoiceLimit?
         call-with-relational-choice-measurement)
 
@@ -36,11 +36,11 @@
   (mode start first-model states new-offers repeat-offers rebuilds extensions
    source-replacements parent-restores parent-captures peak-parent-units) final: #t)
 (def current-choice-measurement (make-parameter #f))
-(def (elapsed-ns start)
+(def (elapsed-ns (start : :integer))
   (quotient (* (- (current-jiffy) start) 1000000000) (jiffies-per-second)))
 
 ;; Benchmark one native invocation without changing its publication boundary.
-(def (call-with-relational-choice-measurement run (mode #f))
+(def (call-with-relational-choice-measurement (run : :procedure) (mode #f))
   (let* ((prefix (make-positive-plan-cost #f))
          (meter (make-choice-measurement mode (current-jiffy) #f 0 0 0 0 0 0 0 0 0))
          (models (parameterize ((current-choice-measurement meter)
@@ -62,13 +62,14 @@
               (cons 'peak-parent-units meter.peak-parent-units)
               (cons 'first-model-ns meter.first-model) (cons 'total-ns duration)))))))
 
-(def (rank<? left right)
-  (or (< (car left) (car right))
-      (and (= (car left) (car right)) (< (cdr left) (cdr right)))))
+(def (rank<? (left : :pair) (right : :pair)) => :boolean
+  (if (or (< (car left) (car right))
+          (and (= (car left) (car right)) (< (cdr left) (cdr right))))
+    #t #f))
 
 ;; Compile each choice rule to a private positive relation containing the
 ;; grounded attribute arguments followed by its offered values.
-(def (lower-relational-choice-program base choice-names heads)
+(def (lower-relational-choice-program base (choice-names : :list) (heads : :list)) => relational-choice-program
   (let* ((relations (.ref base 'relations))
          (arities (map (lambda (relation)
                          (cons (.ref relation 'name) (.ref relation 'arity)))
@@ -77,7 +78,7 @@
     (def ordinal 0)
     ;; Name each wildcard occurrence to retain the matching row identity.
     ;; All other variables retain their existing binding and equality checks.
-    (def (compile-head head offer)
+    (def (compile-head (head :- relational-choice-head) (offer : :symbol))
       (let* ((name (relational-choice-head-relation head))
              (keys (relational-choice-head-keys head))
              (values (relational-choice-head-values head))
@@ -138,14 +139,14 @@
 
 ;; Canonical numeric attribute identities make state equality independent
 ;; of the path used to derive it. Existing entries are immutable.
-(def (insert-choice state assignment)
+(def (insert-choice (state : :list) (assignment : :pair))
   (if (or (null? state) (< (car assignment) (caar state)))
     (cons assignment state)
     (cons (car state) (insert-choice (cdr state) assignment))))
 
 ;; A completed solution retains one derivation in deduction order. The
 ;; grounded supports are owned rows from the predecessor cut of each step.
-(def (explain-choice trace names name)
+(def (explain-choice (trace : :list) (names : :list) name)
   (unless (memq name names) (error "choice provenance requires a choice relation" name))
   (filter-map
    (lambda ((step :- choice-step))
@@ -187,7 +188,7 @@
   (def pending [])
   (def models [])
   (def current [])
-  (def (enqueue! state digest parent addition trace (kind #f) (support []))
+  (def (enqueue! (state : :list) (digest : :integer) parent addition (trace : :list) (kind #f) (support []))
     (checkpoint!)
     (let (key (cons digest state))
       (unless (hash-get seen key)
@@ -199,14 +200,14 @@
                   (if kind (cons (make-choice-step (source-row addition) kind support) trace) trace))
                 pending))
         #t)))
-  (def (attribute-id name args)
+  (def (attribute-id (name : :symbol) (args : :list))
     (let (key (cons name args))
       (or (hash-get attributes key)
           (let (id (hash-length attributes))
             (hash-put! attributes key id)
             (hash-put! keys id key)
             id))))
-  (def (source-row assignment)
+  (def (source-row (assignment : :pair))
     (let (key (hash-ref keys (car assignment)))
       (cons (car key) (append (cdr key) (list (cdr assignment))))))
   ;; BEGIN GENERATED CHOICE BRANCH
@@ -214,7 +215,7 @@
     (if current? current-expr
       (if child? append-expr replace-expr)))
   ;; END GENERATED CHOICE BRANCH
-  (def (install-state! session state parent addition)
+  (def (install-state! session (state : :list) parent addition)
     (install-choice-cut (eq? state current) (eq? parent current)
       (relational-program-session-run session)
       (let (row (source-row addition))
@@ -243,7 +244,7 @@
   (def rescan? (eq? mode #t))
   (def (read-offer-roots completed)
     (map (lambda (offer) (read-root completed (relational-choice-offer-relation offer))) offers))
-  (def (remember-parent! state result children)
+  (def (remember-parent! (state : :list) result (children : :fixnum))
     (when (and (not mode) (> children 1) offer-roots (andmap identity offer-roots))
       ;; Charge even the shared static rows. The existing state budget also
       ;; bounds total retained logical rows and relation headers here.
@@ -275,15 +276,16 @@
       (def (distinct-values values)
         ;; Empty and singleton domains are already normalized. Offer values
         ;; have immutable fields and their list never leaves the solver.
-        (if (or (null? values) (null? (cdr values))) values
-          (delete-duplicates/hash values)))
-      (def (intersect left right)
+        (using (values :- :list)
+          (if (or (null? values) (null? (cdr values))) values
+            (delete-duplicates/hash values))))
+      (def (intersect (left : :list) (right : :list))
         (if (and (pair? left) (null? (cdr left)))
           (begin
             (checkpoint!)
             (if (member (car left) right) left []))
           (filter (lambda (value) (checkpoint!) (member value right)) left)))
-      (def (register! id open? values support)
+      (def (register! (id : :fixnum) open? values (support : :pair))
         (let* ((rank (car support))
                (prior (rbtree-get constraints id))
                (earliest (and prior (choice-constraint-rank prior)))
@@ -303,9 +305,9 @@
                 (when (null? allowed) (reject!))
                 (make-choice-constraint order (if earlier? rank first) allowed open
                   (cons support supports)))))))
-      (def (support-order supports)
+      (def (support-order (supports : :list))
         (list-sort (lambda (a b) (rank<? (car b) (car a))) supports))
-      (def (schedule! id value kind supports)
+      (def (schedule! (id : :fixnum) value (kind : :symbol) (supports : :list))
         (checkpoint!)
         (let* ((assignment (cons id value))
                (child-digest (bitwise-xor digest (equal?-hash assignment))))
@@ -379,9 +381,10 @@
           (when (and meter (not (choice-measurement-first-model meter)))
             (choice-measurement-first-model-set! meter (elapsed-ns (choice-measurement-start meter)))))
         (let ((forced #f) (closed-key #f))
-          (def (later? prior constraint)
-            (or (not prior)
-                (rank<? (choice-constraint-rank (cdr prior)) (choice-constraint-rank constraint))))
+          (def (later? prior (constraint :- choice-constraint)) => :boolean
+            (if (or (not prior)
+                    (rank<? (choice-constraint-rank (cdr prior)) (choice-constraint-rank constraint)))
+              #t #f))
           ;; The first forced or closed key in reverse publication order
           ;; can be selected in one pass. Sort only when visiting every open key.
           (rbtree-for-each

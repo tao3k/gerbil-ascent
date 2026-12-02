@@ -4,7 +4,7 @@
 ;;; Evaluation-local weighted components; published cuts borrow immutable member
 ;;; spines, never mutable component records or the owner's membership table.
 (import :gerbil-ascent/core/relation-view)
-(export gerbil-ascent-eqrel-state gerbil-ascent-eqrel-extension
+(export eqrel-cut eqrel-state coordinate-key gerbil-ascent-eqrel-state gerbil-ascent-eqrel-extension
         gerbil-ascent-eqrel-state? gerbil-ascent-eqrel-insert!
         gerbil-ascent-eqrel-freeze gerbil-ascent-eqrel-publish! gerbil-ascent-eqrel-observation
         gerbil-ascent-eqrel-replay-insert!)
@@ -12,38 +12,35 @@
 (defstruct eqrel-cut (count view) final: #t)
 (defstruct eqrel-state (components count published origin) final: #t)
 (def gerbil-ascent-eqrel-state? eqrel-state?)
-(def (empty-cut)
+(def (empty-cut) => eqrel-cut
   (make-eqrel-cut 0 (gerbil-ascent-explicit-view [] 0)))
-(def (gerbil-ascent-eqrel-state)
+(def (gerbil-ascent-eqrel-state) => eqrel-state
   (let (empty (empty-cut)) (make-eqrel-state (make-hash-table) 0 empty empty)))
 
-(def (member-key width group node) (list width group node))
+(def (member-key (width : :fixnum) group node) (list width group node))
 (defstruct coordinate-key (bound? value coherent?) final: #t)
 ;;; A coordinate admits one value or no values. Bind false normally; repeated
 ;;; constraints must agree before selecting any owned member.
-;; : (-> Natural Columns Key CoordinateKey)
-(def (compile-coordinate-key coordinate columns key)
+(def (compile-coordinate-key (coordinate : :fixnum) (columns : :list) (key : :list)) => coordinate-key
   (let ((bound? #f) (value #f) (coherent? #t))
     (for-each (lambda (column selected)
       (when (= column coordinate)
         (if bound? (set! coherent? (and coherent? (equal? value selected)))
           (begin (set! bound? #t) (set! value selected))))) columns key)
     (make-coordinate-key bound? value coherent?)))
-;; : (-> CoordinateKey Value Boolean)
-(def (coordinate-accepts? constraint value)
+(def (coordinate-accepts? (constraint : coordinate-key) value) => :boolean
   (using (constraint :- coordinate-key)
-    (and constraint.coherent? (or (not constraint.bound?) (equal? constraint.value value)))))
-;; : (-> CoordinateKey UniqueMembers UniqueMembers)
-(def (coordinate-members constraint members)
+    (if (and constraint.coherent? (or (not constraint.bound?) (equal? constraint.value value)))
+      #t #f)))
+(def (coordinate-members (constraint : coordinate-key) (members : :list))
   (using (constraint :- coordinate-key)
     (cond ((not constraint.coherent?) [])
           ((not constraint.bound?) members)
           (else (let (found (member constraint.value members))
                   (if found (list (car found)) []))))))
-;; : (-> CoordinateKey CoordinateKey UniqueMembers UniqueMembers PairWriter Void)
 ;;; Select each orientation before traversal. Their ordered union keeps
 ;;; interleaved forward/reverse output when both orientations are eligible.
-(def (visit-selected-members! left-key right-key lefts rights emit)
+(def (visit-selected-members! (left-key : coordinate-key) (right-key : coordinate-key) (lefts : :list) (rights : :list) (emit : :procedure))
   (let* ((forward (coordinate-members right-key rights))
          (backward (coordinate-members left-key rights))
          (both (if (or (eq? forward rights) (eq? backward rights)) rights
@@ -58,8 +55,7 @@
           (cond ((and forward? backward?) both) (forward? forward) (backward? backward) (else []))))) lefts)))
 ;;; Frontier order matches the eager algorithm: fresh diagonals, then each
 ;;; left/right cross pair followed immediately by its symmetric counterpart.
-;; : (-> Prefix UniqueMembers UniqueMembers UniqueMembers RowWriter Void)
-(def (write-injection! prefix diagonals lefts rights consume)
+(def (write-injection! (prefix : :list) (diagonals : :list) (lefts : :list) (rights : :list) (consume : :procedure))
   ;; Admission permits only two columns or one group plus two coordinates.
   ;; Select the fixed row constructor once, outside the Cartesian writer.
   (def emit
@@ -68,7 +64,7 @@
   (for-each (lambda (node) (emit node node)) diagonals)
   (for-each (lambda (a) (for-each (lambda (b) (emit a b) (emit b a)) rights)) lefts))
 
-(def (injection-view prefix diagonals lefts rights count)
+(def (injection-view (prefix : :list) (diagonals : :list) (lefts : :list) (rights : :list) (count : :integer)) => relation-view
   (def (emit consume a b) (consume (append prefix (list a b))))
   (def (visit columns key consume)
     (unless (and (list? columns) (list? key) (= (length columns) (length key))
@@ -95,9 +91,7 @@
 
 ;;; Preflight counts before changing the owner. Member spines are replaced with
 ;;; append, not destructively modified, so frontiers and old cuts remain stable.
-;; : (forall (a) (-> EqRelState Row Natural (-> Prefix Members Members Members Natural a) a))
-;; : (-> EqRelState Row Natural InjectionPublisher Publication)
-(def (admit-injection! state row budget finish)
+(def (admit-injection! (state : eqrel-state) (row : :list) (budget : :integer) (finish : :procedure))
   (let* ((components (eqrel-state-components state)) (width (length row))
          (_ (unless (memq width '(2 3))
               (error "ASCENT eqrel requires two or three columns" row)))
@@ -133,8 +127,7 @@
 
 ;; Frozen engine frontiers retain member spines; synchronous replay owns its
 ;; collector instead. Both consumers use exactly the same admission kernel.
-;; : (-> EqRelState Row Natural FrozenView)
-(def (gerbil-ascent-eqrel-insert! state row budget)
+(def (gerbil-ascent-eqrel-insert! (state : eqrel-state) (row : :list) (budget : :integer))
   (admit-injection! state row budget injection-view))
 
 ;; gerbil-ascent-eqrel-replay-insert!
@@ -151,7 +144,7 @@
 ;;     ;; => fresh diagonals followed by interleaved forward/reverse pairs
 ;;     ```
 ;;   %
-(def (gerbil-ascent-eqrel-replay-insert! state row budget writer)
+(def (gerbil-ascent-eqrel-replay-insert! (state : eqrel-state) (row : :list) (budget : :integer) (writer : :procedure))
   (admit-injection! state row budget
     (lambda (prefix diagonals lefts rights count)
       (let (emit (writer count))
@@ -159,10 +152,10 @@
 
 ;; The public eager extension retains its row protocol for noncanonical indexes
 ;; and custom Provider compositions. Canonical engine routes consume views.
-(def (gerbil-ascent-eqrel-extension state _all _pending row budget)
+(def (gerbil-ascent-eqrel-extension (state : eqrel-state) _all _pending (row : :list) (budget : :integer))
   (gerbil-ascent-view-rows (gerbil-ascent-eqrel-insert! state row budget)))
 
-(def (capture state indexed?)
+(def (capture (state : eqrel-state) indexed?) => eqrel-cut
   (let ((seen (make-hash-table-eq)) (blocks [])
         (nodes (hash-length (eqrel-state-components state))))
     (hash-for-each (lambda (key component)
@@ -174,7 +167,7 @@
     (make-eqrel-cut (eqrel-state-count state)
       (gerbil-ascent-rectangle-view blocks (eqrel-state-count state) (* 2 nodes) indexed?))))
 
-(def (gerbil-ascent-eqrel-freeze state (indexed? #t))
+(def (gerbil-ascent-eqrel-freeze (state : eqrel-state) (indexed? #t))
   (let (cut (capture state indexed?))
     (eqrel-state-published-set! state cut)
     (eqrel-cut-view cut)))
@@ -182,7 +175,7 @@
 ;;; Collapse the staged union to total-minus-origin. Both lookup carriers are
 ;;; frozen and linear in active members. Consecutive source appends retain the
 ;;; earlier delta origin; a fresh derived round uses the previous total cut.
-(def (gerbil-ascent-eqrel-publish! state count (indexed? #t))
+(def (gerbil-ascent-eqrel-publish! (state : eqrel-state) (count : :integer) (indexed? #t))
   (let* ((published (eqrel-state-published state))
          (origin (if (= count (- (eqrel-state-count state) (eqrel-cut-count published)))
                    published (eqrel-state-origin state)))
@@ -196,5 +189,5 @@
       (values total delta))))
 
 ;; Observe private active members and concrete cardinality without tuple expansion.
-(def (gerbil-ascent-eqrel-observation state)
+(def (gerbil-ascent-eqrel-observation (state : eqrel-state))
   (list (hash-length (eqrel-state-components state)) (eqrel-state-count state)))

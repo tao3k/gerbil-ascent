@@ -21,7 +21,7 @@
                  candidate-provenance-preview-withdraw candidate-provenance-compact
                  provenance-maintenance-size candidate-provenance-heights provenance-maintenance-alternatives))
 
-(export candidate-positive-provenance candidate-verify-positive-provenance
+(export positive-provenance candidate-positive-provenance candidate-verify-positive-provenance
         positive-provenance? positive-provenance-status positive-provenance-witness
         positive-provenance-alternatives candidate-open-provenance-maintenance
         provenance-maintenance? provenance-maintenance-rows candidate-provenance-withdraw!
@@ -40,7 +40,7 @@
 ;;       Cycles remain equations; exhausted enumeration returns bounded without alternatives.
 ;;     %
 (def (candidate-positive-provenance snapshot spec digest native-status
-                                   native-rows max-steps (edge-limit 4096))
+                                   native-rows max-steps (edge-limit 4096)) => positive-provenance
   (unless (and (exact-integer? edge-limit) (> edge-limit 0))
     (error "invalid provenance edge limit" edge-limit))
   (let* ((witness (candidate-positive-closed-absence
@@ -69,9 +69,9 @@
         (hash-for-each
          (lambda (name bucket) (hash-put! by-relation name (reverse bucket)))
          by-relation)
-        (def (node-for name row)
+        (def (node-for (name : :symbol) (row : :list))
           (hash-get by-row (cons name row)))
-        (def (add! output kind label inputs)
+        (def (add! output (kind : :symbol) label (inputs : :list))
           (let (edge (list (proof-node-id output) kind label inputs))
             (unless (hash-get seen-edges edge)
               (if (>= edge-count edge-limit)
@@ -97,7 +97,7 @@
          (reasoning-candidate-facts spec))
         (for-each
          (lambda ((rule :- grounding-rule) position)
-           (def (walk remaining bindings inputs)
+           (def (walk (remaining : :list) (bindings : :list) (inputs : :list))
              (unless bounded?
                (if (null? remaining)
                  (let (output (node-for rule.name (rule.head bindings)))
@@ -143,55 +143,56 @@
 ;;     %
 (def (candidate-verify-positive-provenance snapshot spec digest native-status
                                           native-rows graph max-steps
-                                          (edge-limit 4096))
-  (and (exact-integer? edge-limit) (> edge-limit 0)
-       (exact-integer? max-steps) (> max-steps 0)
-       (positive-provenance? graph)
-       (eq? (positive-provenance-status graph) 'complete)
-       (let (edges (positive-provenance-alternatives graph))
-         (and (reasoning-bounded-data? edges 131072 128)
-              (list? edges) (<= (length edges) edge-limit)
-              (let ((expected (candidate-positive-provenance
-                               snapshot spec digest native-status native-rows
-                               max-steps edge-limit))
-                    (witness (positive-provenance-witness graph)))
-                (and (eq? (positive-provenance-status expected) 'complete)
-                     (positive-proof? witness)
-                     (list? (positive-proof-nodes witness))
-                     (<= (length (positive-proof-nodes witness)) 5120)
-                     (reasoning-bounded-data? (positive-proof-roots witness) 131072 128)
-                     (andmap
-                      (lambda (node)
-                        (and (proof-node? node)
-                             (reasoning-bounded-data?
-                              (list (proof-node-id node) (proof-node-kind node)
-                                    (proof-node-relation node) (proof-node-row node)
-                                    (proof-node-label node) (proof-node-inputs node))
-                              131072 128)))
-                      (positive-proof-nodes witness))
-                     (equal? (positive-proof-status witness)
-                             (positive-proof-status (positive-provenance-witness expected)))
-                     (equal? (positive-proof-snapshot-identity witness)
-                             (positive-proof-snapshot-identity
-                              (positive-provenance-witness expected)))
-                     (equal? (positive-proof-snapshot-generation witness)
-                             (positive-proof-snapshot-generation
-                              (positive-provenance-witness expected)))
-                     (equal? (positive-proof-snapshot-digest witness)
-                             (positive-proof-snapshot-digest
-                              (positive-provenance-witness expected)))
-                     (equal? (positive-proof-candidate-digest witness) digest)
-                     (equal? (positive-proof-query witness)
-                             (positive-proof-query
-                              (positive-provenance-witness expected)))
-                     (equal? (positive-proof-nodes witness)
-                             (positive-proof-nodes
-                              (positive-provenance-witness expected)))
-                     (equal? (positive-proof-roots witness)
-                             (positive-proof-roots
-                              (positive-provenance-witness expected)))
-                     (equal? edges
-                             (positive-provenance-alternatives expected))))))))
+                                          (edge-limit 4096)) => :boolean
+  (if (and (exact-integer? edge-limit) (> edge-limit 0)
+           (exact-integer? max-steps) (> max-steps 0)
+           (positive-provenance? graph)
+           (eq? (positive-provenance-status graph) 'complete)
+           (let (edges (positive-provenance-alternatives graph))
+             (and (reasoning-bounded-data? edges 131072 128)
+                  (list? edges) (<= (length edges) edge-limit)
+                  (let ((expected (candidate-positive-provenance
+                                   snapshot spec digest native-status native-rows
+                                   max-steps edge-limit))
+                        (witness (positive-provenance-witness graph)))
+                    (and (eq? (positive-provenance-status expected) 'complete)
+                         (positive-proof? witness)
+                         (list? (positive-proof-nodes witness))
+                         (<= (length (positive-proof-nodes witness)) 5120)
+                         (reasoning-bounded-data? (positive-proof-roots witness) 131072 128)
+                         (andmap
+                          (lambda (node)
+                            (and (proof-node? node)
+                                 (reasoning-bounded-data?
+                                  (list (proof-node-id node) (proof-node-kind node)
+                                        (proof-node-relation node) (proof-node-row node)
+                                        (proof-node-label node) (proof-node-inputs node))
+                                  131072 128)))
+                          (positive-proof-nodes witness))
+                         (equal? (positive-proof-status witness)
+                                 (positive-proof-status (positive-provenance-witness expected)))
+                         (equal? (positive-proof-snapshot-identity witness)
+                                 (positive-proof-snapshot-identity
+                                  (positive-provenance-witness expected)))
+                         (equal? (positive-proof-snapshot-generation witness)
+                                 (positive-proof-snapshot-generation
+                                  (positive-provenance-witness expected)))
+                         (equal? (positive-proof-snapshot-digest witness)
+                                 (positive-proof-snapshot-digest
+                                  (positive-provenance-witness expected)))
+                         (equal? (positive-proof-candidate-digest witness) digest)
+                         (equal? (positive-proof-query witness)
+                                 (positive-proof-query
+                                  (positive-provenance-witness expected)))
+                         (equal? (positive-proof-nodes witness)
+                                 (positive-proof-nodes
+                                  (positive-provenance-witness expected)))
+                         (equal? (positive-proof-roots witness)
+                                 (positive-proof-roots
+                                  (positive-provenance-witness expected)))
+                         (equal? edges
+                                 (positive-provenance-alternatives expected)))))))
+    #t #f))
 
 ;; candidate-open-provenance-maintenance
 ;;   : (-> ReasoningSnapshot InspectedCandidate Digest Status Rows PositiveProvenance Nat Nat ProvenanceMaintenance)

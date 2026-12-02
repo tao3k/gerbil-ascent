@@ -21,7 +21,6 @@
 ;;; Cache by immutable admitted active-rule identity, including unsupported
 ;;; rules. Analysis layout and evaluation-local state remain separate.
 ;; gerbil-ascent-positive-plan
-;;   : (-> ActiveRule (Maybe PositivePlan))
 ;;   | doc m%
 ;;       Get an immutable slot plan for one admitted active rule. Unsupported rules return false; cached values never contain a mutable frame.
 ;;
@@ -32,7 +31,7 @@
 ;;       ;; => an immutable plan, or #f for unsupported clauses
 ;;       ```
 ;;     %
-(def (gerbil-ascent-positive-plan rule)
+(def (gerbil-ascent-positive-plan (rule : :vector))
   (let (entry (hash-get +positive-plans+ rule))
     (if entry
       (cdr entry)
@@ -44,17 +43,17 @@
 ;;; Fuse admitted column selection with ordered key lowering. Source and slot
 ;;; views have the same width; no intermediate selected spines escape or form.
 ;;; Only the mapper may prepare a key action, in the original column order.
-;; : (forall (a b c) (-> (-> a b c) [a] [b] [Integer] [c]))
-;; : (-> KeyLowering SourceTerms SlotTerms Columns KeyActions)
-(def (map-projected-terms lower original slots columns)
+(def (map-projected-terms (lower : :procedure) (original : :list) (slots : :list) (columns : :list))
   ((lambda-match
     ([] [])
     ([column] (list (lower (list-ref original column) (list-ref slots column))))
     (else
-     (def (increasing? remaining prior)
-       (or (null? remaining)
-           (and (> (car remaining) prior)
-                (increasing? (cdr remaining) (car remaining)))))
+     (def (increasing? (remaining :- :list) (prior :- :fixnum)) => :boolean
+       (if (let loop ((remaining remaining) (prior prior))
+             (or (null? remaining)
+                 (and (> (car remaining) prior)
+                      (loop (cdr remaining) (car remaining)))))
+         #t #f))
      (if (increasing? columns -1)
        (let select ((sources original) (actions slots) (selected columns) (position 0))
          (if (null? selected) []
@@ -66,10 +65,9 @@
          (map (lambda (column)
                 (lower (vector-ref sources column) (vector-ref actions column))) columns))))) columns))
 
-;; : (-> Body Natural)
 ;; Reserve only for variable occurrences in the first source atom. Repeated
 ;; variables may overestimate demand, so keep this hint bounded.
-(def (initial-slot-capacity body)
+(def (initial-slot-capacity (body :- :list))
   (if (and (pair? body) (vector? (car body)) (>= (vector-length (car body)) 2)
            (eq? (vector-ref (car body) 0) 'atom))
     (let (atom (vector-ref (car body) 1))
@@ -90,7 +88,6 @@
 ;;; Slot assignment follows admitted body order. A fresh slot is always written
 ;;; before a bound read, so backtracking never needs to copy or clear the frame.
 ;; gerbil-ascent-compile-positive-plan
-;;   : (-> Heads Body (Maybe PositivePlan))
 ;;   | doc m%
 ;;       Lower admitted atoms, expressions, guards and bindings into ordered
 ;;       slot actions. Other clause kinds retain the general interpreter.
@@ -102,7 +99,7 @@
 ;;       ;; => a slot plan for simple positive atoms
 ;;       ```
 ;;     %
-(def (gerbil-ascent-compile-positive-plan heads body)
+(def (gerbil-ascent-compile-positive-plan (heads : :list) (body : :list))
   (let/cc unsupported
     (let* ((capacity (initial-slot-capacity body))
            (slots (if (>= capacity 64) (make-hash-table-eq size: capacity) (make-hash-table-eq)))
@@ -131,7 +128,7 @@
                      (cons (car entry) (vector-ref frame (cdr entry)))) visible)
               diagnostic))
           payload))
-      (def (lower term head?)
+      (def (lower (term :- :pair) (head? :- :boolean))
         (case (car term)
           ((literal wildcard) term)
           ((expression)
@@ -225,8 +222,7 @@
 
 ;;; Return the ordered callback prefix and its atom suffix as separate values.
 ;;; Structural recursion constructs only the detached prefix, without mutation.
-;; : (-> OrderedActions (Values OrderedActions OrderedActions))
-(def (callback-prefix actions)
+(def (callback-prefix (actions : :list))
   (match actions
     ([] (values [] []))
     ([action . remaining]
@@ -237,8 +233,7 @@
 
 ;;; Atom boundaries retain relation lookup and delta depth. Contiguous guards
 ;;; and bindings share one prepared continuation, preserving their exact order.
-;; : (-> OrderedActions OrderedActions)
-(def (compile-action-segments actions)
+(def (compile-action-segments (actions : :list))
   (if (null? actions)
     []
     (if (vector? (vector-ref (car actions) 0))
@@ -250,29 +245,27 @@
 
 ;;; Project only head emissions; preserve every compiled body invariant.
 ;;; Both SCC ownership and source-update selection share this representation owner.
-;; : (-> PositivePlan OrderedOutputs PositivePlan)
-(def (gerbil-ascent-positive-plan-with-outputs plan outputs)
+(def (gerbil-ascent-positive-plan-with-outputs (plan : :vector) (outputs : :list)) => :vector
   (vector outputs (vector-ref plan 1) (vector-ref plan 2)
           (vector-ref plan 3) (vector-ref plan 4)))
 
 ;;; Execution representation and permission to reorder are separate facts.
 ;;; Callback plans execute serially even when their slot reads are compiled.
-;; : (-> (Maybe PositivePlan) Boolean)
-(def (gerbil-ascent-pure-positive-plan? plan)
-  (and plan (vector-ref plan 3)))
+(def (gerbil-ascent-pure-positive-plan? plan) => :boolean
+  (if (and plan (vector-ref plan 3)) #t #f))
 
-;; : (-> Terms Row Frame Boolean)
-(def (match-row! terms row frame)
-  (if (null? terms)
-    #t
-    (let* ((term (car terms)) (value (car row)))
-      (and (case (car term)
-             ((fresh) (vector-set! frame (cdr term) value) #t)
-             ((bound) (equal? (vector-ref frame (cdr term)) value))
-             ((literal) (equal? (cdr term) value))
-             ((expression) (equal? ((cdr term) frame) value))
-             ((wildcard) #t))
-           (match-row! (cdr terms) (cdr row) frame)))))
+(def (match-row! (terms :- :list) (row :- :list) (frame :- :vector)) => :boolean
+  (if (let loop ((terms terms) (row row))
+        (or (null? terms)
+            (let* ((term (car terms)) (value (car row)))
+              (and (case (car term)
+                     ((fresh) (vector-set! frame (cdr term) value) #t)
+                     ((bound) (equal? (vector-ref frame (cdr term)) value))
+                     ((literal) (equal? (cdr term) value))
+                     ((expression) (equal? ((cdr term) frame) value))
+                     ((wildcard) #t))
+                   (loop (cdr terms) (cdr row))))))
+    #t #f))
 
 ;; Bind each argument once; parts traversal uses this case directly rather
 ;; than making three additional matcher calls for every regenerated tuple.
@@ -286,27 +279,28 @@
       ((wildcard) #t))))
 ;;; Packet admission already checked the complete width. The suffix cannot
 ;;; inspect a value or bind a slot, so compute its boundary once per packet.
-(def (vector-match-width terms)
+(def (vector-match-width (terms :- :list))
   (let next ((rest terms) (column 0) (width 0))
     (if (null? rest)
       width
       (let (after (fx+ column 1))
         (next (cdr rest) after (if (eq? (caar rest) 'wildcard) width after))))))
 
-;; : (-> Terms FieldVector Frame Nat Boolean)
-(def (match-vector-row! terms fields frame width)
-  (let next ((remaining terms) (column 0))
-    (or (fx= column width)
-        (and (match-value! (car remaining) (vector-ref fields column) frame)
-             (next (cdr remaining) (fx+ column 1))))))
+(def (match-vector-row! (terms :- :list) (fields :- :vector) (frame :- :vector) (width :- :fixnum)) => :boolean
+  (if (let next ((remaining terms) (column 0))
+        (or (fx= column width)
+            (and (match-value! (car remaining) (vector-ref fields column) frame)
+                 (next (cdr remaining) (fx+ column 1)))))
+    #t #f))
 
-;; : (-> Terms Prefix Value Value Frame Boolean)
-(def (match-parts! terms prefix left right frame)
-  (if (pair? prefix)
-    (and (match-value! (car terms) (car prefix) frame)
-         (match-parts! (cdr terms) (cdr prefix) left right frame))
-    (and (match-value! (car terms) left frame)
-         (match-value! (cadr terms) right frame))))
+(def (match-parts! (terms :- :list) (prefix :- :list) left right (frame :- :vector)) => :boolean
+  (if (let loop ((terms terms) (prefix prefix))
+        (if (pair? prefix)
+          (and (match-value! (car terms) (car prefix) frame)
+               (loop (cdr terms) (cdr prefix)))
+          (and (match-value! (car terms) left frame)
+               (match-value! (cadr terms) right frame))))
+    #t #f))
 
 ;;; A coordinate matcher owns one shape guard and its complete fallback. The
 ;;; caller supplies hygienic parameter names; no reader closure is added per row.
@@ -316,7 +310,7 @@
 
 ;; Compile frequent pure coordinate layouts by matching the complete terms.
 ;; No temporary tag spine is needed; source slot IDs are captured once.
-(def (compile-parts-matcher terms)
+(def (compile-parts-matcher (terms :- :list))
   (match terms
     ([['fresh . a] ['fresh . b]]
      (parts-matcher terms (prefix left right frame) (null? prefix)
@@ -337,7 +331,7 @@
 ;; The synchronous index owner guarantees exact canonical key selection.
 ;; Only prior-bound actions present in the key can omit their second equality
 ;; test. Generic/overselecting row access continues to use the full matcher.
-(def (compile-selected-parts-matcher terms columns keys)
+(def (compile-selected-parts-matcher (terms :- :list) (columns :- :list) (keys :- :list))
   (match terms
     ([['bound . _] ['bound . _] ['fresh . slot]]
      (and (member 0 columns) (member 1 columns)
@@ -347,8 +341,7 @@
             (begin (vector-set! frame slot right) #t))))
     (else #f)))
 
-;; : (-> SlotTerm Frame Value)
-(def (term-value term frame)
+(def (term-value (term :- :pair) (frame :- :vector))
   (case (car term)
     ((literal) (cdr term))
     ((expression) ((cdr term) frame))
@@ -357,7 +350,7 @@
 ;; Terminal parts already own a proved frame. Compile common output slot
 ;; reads once; row consumers retain their original map path. The getter is
 ;; stored with its output, so projected/multiple heads preserve order/identity.
-(def (compile-parts-output terms)
+(def (compile-parts-output (terms :- :list))
   (if (and (<= (length terms) 4)
            (andmap (lambda (term) (eq? (car term) 'bound)) terms))
     (dispatch-ordered-call (lambda (frame)) list (map cdr terms)

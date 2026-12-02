@@ -37,7 +37,7 @@
         (only-in "evaluate.ss" gerbil-ascent-make-engine gerbil-ascent-make-engine-state)
         (only-in "engine-state.ss" engine-state-schema engine-state-analysis)
         (only-in "positive-components.ss" gerbil-ascent-component-mode?))
-(export gerbil-ascent-open-actor-session gerbil-ascent-open-condensed-actor-session
+(export actor-edge-edit integer-page-cursor integer-page-position actor-terminal-plan gerbil-ascent-open-actor-session gerbil-ascent-open-condensed-actor-session
         gerbil-ascent-session-cancel! gerbil-ascent-session-edit-edge!
         gerbil-ascent-session-last-completed gerbil-ascent-session-close!
         gerbil-ascent-session-state gerbil-ascent-session-open-integer-pages
@@ -54,11 +54,11 @@
 
 (def Session. (.ref GerbilAscentSessionContract 'proto))
 
-(def (session-failure message)
+(def (session-failure (message : :string))
   (with-catch (lambda (failure) failure) (lambda () (error message))))
 
 ;; Match the admitted terms and relation ordinals, independent of DSL names.
-(def (binary-identity-rule rule)
+(def (binary-identity-rule (rule : :vector))
   (let (plan (vector-ref rule 5))
     (and (gerbil-ascent-pure-positive-plan? plan)
          (= (vector-ref plan 2) 2)
@@ -76,27 +76,28 @@
                        (equal? (vector-ref head 1) '((bound . 0) (bound . 1)))
                        (cons source target))))))))
 
-(def (ranked-closure-rule? rule source target)
+(def (ranked-closure-rule? (rule : :vector) (source : :fixnum) (target : :fixnum)) => :boolean
   (let (plan (vector-ref rule 5))
-    (and (gerbil-ascent-pure-positive-plan? plan)
-         (= (vector-ref plan 2) 3)
-         (memv 0 (vector-ref rule 2))
-         (let ((heads (vector-ref plan 0)) (body (vector-ref plan 1)))
-           (and (pair? heads) (null? (cdr heads))
-                (pair? body) (pair? (cdr body)) (null? (cddr body))
-                (let* ((head (car heads)) (left (car body)) (right (cadr body))
-                       (self (vector-ref left 0)) (edge (vector-ref right 0)))
-                  (and (= target (vector-ref (vector-ref head 0) 0))
-                       (= target (vector-ref self 0))
-                       (= source (vector-ref edge 0))
-                       (null? (vector-ref self 2)) (equal? (vector-ref edge 2) '(0))
-                       (equal? (vector-ref left 1) '((fresh . 0) (fresh . 1)))
-                       (equal? (vector-ref right 1) '((bound . 1) (fresh . 2)))
-                       (equal? (vector-ref head 1) '((bound . 0) (bound . 2))))))))))
+    (if (and (gerbil-ascent-pure-positive-plan? plan)
+             (= (vector-ref plan 2) 3)
+             (memv 0 (vector-ref rule 2))
+             (let ((heads (vector-ref plan 0)) (body (vector-ref plan 1)))
+               (and (pair? heads) (null? (cdr heads))
+                    (pair? body) (pair? (cdr body)) (null? (cddr body))
+                    (let* ((head (car heads)) (left (car body)) (right (cadr body))
+                           (self (vector-ref left 0)) (edge (vector-ref right 0)))
+                      (and (= target (vector-ref (vector-ref head 0) 0))
+                           (= target (vector-ref self 0))
+                           (= source (vector-ref edge 0))
+                           (null? (vector-ref self 2)) (equal? (vector-ref edge 2) '(0))
+                           (equal? (vector-ref left 1) '((fresh . 0) (fresh . 1)))
+                           (equal? (vector-ref right 1) '((bound . 1) (fresh . 2)))
+                           (equal? (vector-ref head 1) '((bound . 0) (bound . 2))))))))
+      #t #f)))
 
 (defstruct actor-terminal-plan (source target recursive?) final: #t)
 
-(def (actor-terminal-analysis analysis arities)
+(def (actor-terminal-analysis (analysis : :vector) (arities : :vector))
   (let* ((strata (vector-ref analysis 5))
          (rules (and (= (vector-length strata) 1) (vector-ref strata 0))))
     (and (= (vector-length arities) 2)
@@ -113,15 +114,16 @@
                      (make-actor-terminal-plan (car base) (cdr base) #t))))
              (else #f))))))
 
-(def (actor-token-canceled? token)
+(def (actor-token-canceled? token) => :boolean
   ;; Compare-and-swap returns the previous word. A false-to-false change
   ;; observes the token without clearing a cancellation or taking a mutex.
-  (vector-cas! token 0 #f #f))
+  (using (token :- :vector)
+    (if (vector-cas! token 0 #f #f) #t #f)))
 
-(def (actor-check-token! token)
+(def (actor-check-token! (token : :vector))
   (when (actor-token-canceled? token) (error "ASCENT actor Session canceled")))
 
-(def (build-condensed-closure source size visit-binary previous check!)
+(def (build-condensed-closure source (size : :fixnum) visit-binary previous (check! : :procedure))
   (or (and (condensed-closure? previous)
            (let (prior (condensed-closure-source previous))
              (if (eq? source prior)
@@ -155,7 +157,7 @@
                     check!))
         (cons index 'rebuilt))))
 
-(def (build-condensed-edit source size previous (edit :- actor-edge-edit) check!)
+(def (build-condensed-edit source (size : :fixnum) previous (edit :- actor-edge-edit) (check! : :procedure))
   ;; A supplied work authority observes exact traversal charges.
   (let* ((reuse-merge? (not (current-ascent-execution-control)))
          (index
@@ -168,8 +170,9 @@
         (if edit.insert? 'inserted 'removed)
         (if edit.insert? 'merged-local 'split-local)))))
 
-(def (actor-terminal-result program schema analysis (plan :- actor-terminal-plan) sources token
-                            committed previous-frontier condense? version (edit #f))
+(def (actor-terminal-result program (schema : :vector) (analysis : :vector) (plan :- actor-terminal-plan)
+                            sources (token : :vector) committed previous-frontier condense?
+                            (version : :fixnum) (edit #f))
   (let* ((input-limit (.ref program 'max-input-facts))
          (derived-limit (.ref program 'max-derived-facts))
          (output-limit (.ref program 'max-output-facts))
@@ -308,7 +311,7 @@
      (required? (error "ASCENT actor Session requires pure positive Set rules"))
      (else #f))))
 
-(def (make-actor-session program workers schema analysis condense?)
+(def (make-actor-session program (workers : :fixnum) (schema : :vector) (analysis : :vector) condense?)
   (let* ((relations (.ref program 'relations))
          (input-limit (.ref program 'max-input-facts))
          (positions (vector-ref schema 4)) (arities (vector-ref schema 2))
@@ -359,9 +362,10 @@
                    (set! generation (+ generation 1)) (void)))
                ;; Only the owner performs final acceptance and publication.
                ;; A worker cannot freeze caller cancellation before this point.
-               (def (owns-run? epoch worker)
-                 (and running (= epoch (actor-run-epoch running))
-                      (eq? worker (actor-run-worker running))))
+               (def (owns-run? (epoch : :integer) worker) => :boolean
+                 (if (and running (= epoch (actor-run-epoch running))
+                          (eq? worker (actor-run-worker running)))
+                   #t #f))
                (def (finish! epoch worker outcome)
                  (when (owns-run? epoch worker)
                    (let (monitor (actor-run-monitor running))

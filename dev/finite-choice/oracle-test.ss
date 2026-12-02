@@ -17,23 +17,24 @@
                   tail '(#f 0 1)))
          [] '(#f 0 1)))
 
-(def (satisfied? database body)
-  (andmap (lambda (fact) (member fact database)) body))
+(def (satisfied? (database : :list) (body : :list)) => :boolean
+  (if (andmap (lambda (fact) (member fact database)) body) #t #f))
 
-(def (expected-solutions rules)
-  (def (supported? database)
-    (or (null? database)
-        (ormap (lambda (fact)
-                 (let (prior (filter (lambda (row) (not (equal? row fact))) database))
-                   (and (ormap (lambda (rule)
-                                  (match rule
-                                    ([kind attribute offer body]
-                                     (and (= attribute (car fact))
-                                          (if (eq? kind 'open) (= offer (cdr fact))
-                                            (memv (cdr fact) offer))
-                                          (satisfied? prior body))))) rules)
-                        (supported? prior))))
-               database)))
+(def (expected-solutions (rules : :list))
+  (def (supported? database) => :boolean
+    (if (or (null? database)
+            (ormap (lambda (fact)
+                     (let (prior (filter (lambda (row) (not (equal? row fact))) database))
+                       (and (ormap (lambda (rule)
+                                      (match rule
+                                        ([kind attribute offer body]
+                                         (and (= attribute (car fact))
+                                              (if (eq? kind 'open) (= offer (cdr fact))
+                                                (memv (cdr fact) offer))
+                                              (satisfied? prior body))))) rules)
+                            (supported? prior))))
+                   database))
+      #t #f))
   (filter (lambda (database)
             (and (andmap (lambda (rule)
                            (match rule
@@ -45,7 +46,7 @@
                  (supported? database)))
           (all-databases)))
 
-(def (check-program rules expected)
+(def (check-program (rules : :list) (expected : :list))
   (let (actual (finite-choice-solutions rules void))
     (check-equal? (length actual) (length expected))
     (check-equal? (andmap (lambda (database) (and (member database actual) #t)) expected) #t)))

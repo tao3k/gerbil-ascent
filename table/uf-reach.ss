@@ -4,7 +4,7 @@
 (import :gerbil-ascent/core/relation-view (only-in :std/vector/extensible make-ExtensibleVector ExtensibleVector-ref
                  ExtensibleVector-set! ExtensibleVector-fill-pointer
                  ExtensibleVector-fill-pointer-set! ExtensibleVector->list))
-(export
+(export uf-group compact-reach
   (struct-out uf-node)
   (struct-out uf-group)
   (struct-out uf-insertion)
@@ -53,8 +53,7 @@
 ;; Read-only dense fresh axes borrow a stable adjacency during this admission.
 ;; No journal, published cut or group retains this short-lived traversal owner.
 (defstruct closure-axis (node table) final: #t)
-;; : (-> (-> UfNode Void) (Union ClosureAxis [UfNode]) Void)
-(def (axis-for-each consume axis)
+(def (axis-for-each (consume : :procedure) axis)
   (if (closure-axis? axis)
     (with (((closure-axis node table) axis))
       (let ((self-order (uf-node-order node)) (pending? #t)
@@ -102,8 +101,7 @@
               (not (fxzero? (fxand (##u32vector-ref bits word)
                                   (fxarithmetic-shift 1 (fxand id 31)))))))
        (hash-get table node)))))
-;; : (-> RootTable UfNode Void)
-(def (reach-remove! table node)
+(def (reach-remove! table (node : uf-node))
   (if (compact-reach? table)
     (let* ((id (uf-node-order node)) (word (fxarithmetic-shift id -5))
            (bits (compact-reach-bits table)) (bit (fxarithmetic-shift 1 (fxand id 31))))
@@ -111,7 +109,6 @@
         (##u32vector-set! bits word (fxand (##u32vector-ref bits word) (fxnot bit)))
         (set! (compact-reach-size table) (- (compact-reach-size table) 1))))
     (hash-remove! table node)))
-;; : (-> (-> Natural Void) CompactReach Void)
 
 ;; compact-reach-for-each-id
 ;; : (-> IdConsumer CompactReach Void)
@@ -125,7 +122,7 @@
 ;;     ;; => the admitted result described by the contract above
 ;;     ```
 ;;   %
-(def (compact-reach-for-each-id consume table)
+(def (compact-reach-for-each-id (consume : :procedure) (table : compact-reach))
   (let (bits (compact-reach-bits table))
     (let words ((word 0))
       (when (fx< word (##u32vector-length bits))
@@ -134,8 +131,7 @@
             (consume (fx+ (fxarithmetic-shift word 5) (first-set-bit mask)))
             (scan (fxand mask (fx- mask 1)))))
         (words (fx+ word 1))))))
-;; : (-> (-> UfNode Boolean Void) RootTable Void)
-(def (reach-for-each consume table)
+(def (reach-for-each (consume : :procedure) table)
   (if (compact-reach? table)
     (compact-reach-for-each-id
       (lambda (id) (consume (ExtensibleVector-ref (compact-reach-registry table) id) #t)) table)
@@ -184,23 +180,22 @@
 ;; opposite endpoint's closure plus that endpoint, already admitted as missing.
 ;; Borrow no mutable buffer: copy the native words once instead of rebuilding
 ;; a dense index through repeated sparse insertion, promotion and growth.
-;; : (-> RootTable UfNode Boolean)
-(def (reach-copyable? table node)
-  (and (compact-reach? table)
-       (let (required (+ 1 (quotient (uf-node-order node) 32)))
-         (or (<= required (##u32vector-length (compact-reach-bits table)))
-             (<= (* 4 required) (* 2 (+ 1 (compact-reach-size table))))))))
-;; : (-> CompactReach UfNode CompactReach)
-(def (reach-copy-with-node table node)
+(def (reach-copyable? table (node : uf-node)) => :boolean
+  (if (and (compact-reach? table)
+           (let (required (+ 1 (quotient (uf-node-order node) 32)))
+             (or (<= required (##u32vector-length (compact-reach-bits table)))
+                 (<= (* 4 required) (* 2 (+ 1 (compact-reach-size table)))))))
+    #t #f))
+(def (reach-copy-with-node (table : compact-reach) (node : uf-node)) => compact-reach
   (let* ((bits (compact-reach-bits table))
          (required (+ 1 (quotient (uf-node-order node) 32)))
          (span (max required (##u32vector-length bits)))
-         (copy (make-u32vector span 0))
-         (owned (make-compact-reach copy (compact-reach-registry table)
-                                    (compact-reach-size table))))
-    (subu32vector-move! bits 0 (##u32vector-length bits) copy 0)
-    (compact-reach-put! owned node)
-    owned))
+         (copy (make-u32vector span 0)))
+    (using (owned (make-compact-reach copy (compact-reach-registry table)
+                                      (compact-reach-size table)) :- compact-reach)
+      (subu32vector-move! bits 0 (##u32vector-length bits) copy 0)
+      (compact-reach-put! owned node)
+      owned)))
 ;; One stable target mask serves both read-only admission and commit. Dense
 ;; differences exclude the source diagonal, which is implicit in an SCC.
 ;; The callback owns no mutable adjacency until the whole budget is admitted.
@@ -217,7 +212,7 @@
 ;;     ;; => the admitted result described by the contract above
 ;;     ```
 ;;   %
-(def (reach-difference-for-each-word consume targets source)
+(def (reach-difference-for-each-word (consume : :procedure) (targets : compact-reach) (source : uf-node))
   (let ((wanted (compact-reach-bits targets)) (old (compact-reach-bits (uf-node-reach source)))
         (self (uf-node-order source)))
     (let loop ((word 0))
@@ -241,7 +236,7 @@
 ;;     ;; => the admitted result described by the contract above
 ;;     ```
 ;;   %
-(def (word-for-each-node consume word mask registry)
+(def (word-for-each-node (consume : :procedure) (word : :fixnum) (mask : :fixnum) registry)
   (let loop ((mask mask))
     (unless (fxzero? mask)
       (consume (ExtensibleVector-ref registry (fx+ (fxarithmetic-shift word 5) (first-set-bit mask))))
@@ -249,7 +244,7 @@
 ;; Target weights are stable for this admission. Most roots remain singleton
 ;; even after an SCC merge: count all selected bits, then add only heavy-root
 ;; excess. Summaries are private and never retained by a published frontier.
-(def (target-excess targets succs singleton?)
+(def (target-excess (targets : compact-reach) succs singleton?)
   (and (not singleton?)
     (let ((words #f) (span (##u32vector-length (compact-reach-bits targets))))
       (axis-for-each (lambda (n)
@@ -259,7 +254,7 @@
                  (entry (cons (fxarithmetic-shift 1 (fxand id 31)) (- (uf-node-size n) 1))))
             (vector-set! words word (cons entry (vector-ref words word)))))) succs)
       words)))
-(def (reach-difference-weight targets source excess target-weight)
+(def (reach-difference-weight (targets : compact-reach) (source : uf-node) excess (target-weight : :integer))
   (if (compact-reach? (uf-node-reach source))
   (let (weight 0)
     (reach-difference-for-each-word
@@ -295,19 +290,21 @@
 ;;     ;; => the admitted result described by the contract above
 ;;     ```
 ;;   %
-(def (targets-disjoint? targets source)
-  (and (not (reach-get targets source))
-    (let ((table (uf-node-reach source)) (disjoint? #t))
-      (if (compact-reach? table)
-        (let ((old (compact-reach-bits table)) (wanted (compact-reach-bits targets)))
-          (let loop ((word 0))
-            (when (and disjoint? (fx< word (fxmin (##u32vector-length old) (##u32vector-length wanted))))
-              (unless (fxzero? (fxand (##u32vector-ref old word) (##u32vector-ref wanted word)))
-                (set! disjoint? #f))
-              (loop (fx+ word 1)))))
-        (reach-for-each (lambda (target _) (when (reach-get targets target) (set! disjoint? #f))) table))
-      disjoint?)))
-(def (difference-rectangles prefix targets preds succs)
+(def (targets-disjoint? targets source) => :boolean
+  (using ((targets :- compact-reach) (source :- uf-node))
+    (if (and (not (reach-get targets source))
+             (let ((table (uf-node-reach source)) (disjoint? #t))
+               (if (compact-reach? table)
+                 (let ((old (compact-reach-bits table)) (wanted (compact-reach-bits targets)))
+                   (let loop ((word 0))
+                     (when (and disjoint? (fx< word (fxmin (##u32vector-length old) (##u32vector-length wanted))))
+                       (unless (fxzero? (fxand (##u32vector-ref old word) (##u32vector-ref wanted word)))
+                         (set! disjoint? #f))
+                       (loop (fx+ word 1)))))
+                 (reach-for-each (lambda (target _) (when (reach-get targets target) (set! disjoint? #f))) table))
+               disjoint?))
+      #t #f)))
+(def (difference-rectangles (prefix : :list) (targets : compact-reach) (preds : :list) (succs : :list))
   (let ((blocks []) (registry (compact-reach-registry targets)) (shared-rights #f))
     (def (whole-rights)
       (or shared-rights
@@ -338,7 +335,7 @@
     blocks))
 ;; The sparse fallback owns promotion/growth. A dense table with sufficient
 ;; capacity installs each missing word once and updates only the reverse arcs.
-(def (reach-difference-commit! targets source group)
+(def (reach-difference-commit! (targets : compact-reach) (source : uf-node) (group : uf-group))
   (let* ((table (uf-node-reach source)) (bits (compact-reach-bits table))
          (registry (compact-reach-registry targets)))
     (def (commit-reverse! target)
@@ -378,7 +375,7 @@
 ;;     ;; => the admitted result described by the contract above
 ;;     ```
 ;;   %
-(def (reach-remove-mask! table retired)
+(def (reach-remove-mask! (table : compact-reach) (retired : compact-reach))
   (let ((bits (compact-reach-bits table)) (mask (compact-reach-bits retired)))
     (let loop ((word 0))
       (when (fx< word (fxmin (##u32vector-length bits) (##u32vector-length mask)))
@@ -387,7 +384,7 @@
             (##u32vector-set! bits word (fxand old (fxnot removed)))
             (set! (compact-reach-size table) (- (compact-reach-size table) (bit-count removed)))))
         (loop (fx+ word 1))))))
-(def (cycle-mask group cycle)
+(def (cycle-mask (group : uf-group) (cycle : :list))
   (and (uf-group-registry group) (>= (length cycle) 32)
        (let* ((maximum (foldl (lambda (n id) (max id (uf-node-order n))) 0 cycle))
               (mask (make-compact-reach (make-u32vector (+ 1 (quotient maximum 32)) 0)
@@ -395,8 +392,7 @@
          (for-each (cut compact-reach-put! mask <>) cycle) mask)))
 ;; Geometric growth follows std/vector/extensible's owned-buffer contract.
 ;; Admission has succeeded before allocation, promotion or registry installation.
-;; : (-> RootTable UfNode UfGroup RootTable)
-(def (reach-put! table node group)
+(def (reach-put! table (node : uf-node) (group : uf-group))
   (if (compact-reach? table)
     (let* ((bits (compact-reach-bits table)) (required (+ 1 (quotient (uf-node-order node) 32))))
       (cond
@@ -429,28 +425,23 @@
 ;; : (-> UfState)
 (def (gerbil-ascent-trrel-uf-state) (make-hash-table))
 ;; Preflight reads parent links without compression, preserving rejected state.
-;; : (-> UfNode UfNode)
-(def (root node)
+(def (root (node : uf-node)) => uf-node
   (if (uf-node-parent node) (root (uf-node-parent node)) node))
-;; : (-> UfNode UfNode Boolean)
-(def (reachable? from to)
-  (or (eq? from to) (reach-get (uf-node-reach from) to)))
-;; : (-> Value Natural Boolean UfNode)
-(def (fresh node order indexed?)
+(def (reachable? (from : uf-node) (to : uf-node)) => :boolean
+  (if (or (eq? from to) (reach-get (uf-node-reach from) to)) #t #f))
+(def (fresh node (order : :fixnum) indexed?) => uf-node
   (make-uf-node #f (list node) 1 (make-hash-table-eq)
                 (and indexed? (make-hash-table-eq)) order))
 ;; Match the legacy prepended root scan without touching unrelated components.
 ;; Sparse adjacency sorts only its keys; dense adjacency filters roots already
 ;; in writer order. Selection compares a sorting bound with the population.
-;; : (-> (-> UfNode Boolean) [UfNode] Boolean [UfNode])
-(def (select-neighbors accept roots ascending?)
+(def (select-neighbors (accept : :procedure) (roots : :list) ascending?)
   ;; Gerbil's filter may share an unchanged suffix. Count writers build their
   ;; private ascending axis directly; never reverse a potentially borrowed spine.
   (if ascending?
     (foldl (lambda (n selected) (if (accept n) (cons n selected) selected)) [] roots)
     (filter accept roots)))
-;; : (-> UfNode RootTable [UfNode] Natural ?Boolean [UfNode])
-(def (ordered-neighbors node table roots population (ascending? #f))
+(def (ordered-neighbors (node : uf-node) table (roots : :list) (population : :fixnum) (ascending? #f))
   (let (degree (reach-length table))
     (cond
       ((zero? degree) (list node))
@@ -466,4 +457,3 @@
        (select-neighbors (lambda (n) (or (eq? n node) (reach-get table n))) roots ascending?))
       (else (list-sort (lambda (a b) ((if ascending? < >) (uf-node-order a) (uf-node-order b)))
                       (cons node (reach-keys table)))))))
-;; : (-> [UfNode] Void)

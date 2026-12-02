@@ -15,7 +15,6 @@
 ;;; the complete grounded graph. Repeated body occurrences multiply separately;
 ;;; alternative rules and duplicate source occurrences add separately.
 ;;; Counts are private until a complete synchronous round is unchanged.
-;; : (-> Snapshot InspectedCandidate Digest Status Rows Nat Nat Nat Nat PositiveCounts)
 
 ;; candidate-positive-counts
 ;; : (-> Snapshot RuleSpec Digest Symbol Rows Natural Natural Natural Natural PositiveCounts)
@@ -50,7 +49,7 @@
             (when (>= work max-work)
               (stop (make-positive-counts 'bounded 'work-limit [] work)))
             (set! work (+ work 1)))
-          (def (capped value)
+          (def (capped (value : :integer)) => :integer
             (when (> value count-limit)
               (stop (make-positive-counts 'bounded 'count-limit [] work)))
             value)

@@ -4,7 +4,7 @@
      (gerbil-ascent-rule
        (list (gerbil-ascent-atom to (list (gerbil-ascent-variable 'value))))
        (list (gerbil-ascent-atom from (list (gerbil-ascent-variable 'value)))))))
-  (def (make-closure n) (lambda (x) (+ n x)))
+  (def (make-closure (n : :number)) => :procedure (lambda (x) (+ n x)))
   (def (return-values . items) (apply values items))
   (def (make-cycle) (let (v (make-vector 1)) (vector-set! v 0 v) v))
   (define-program (make-evidence values)

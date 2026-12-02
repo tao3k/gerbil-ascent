@@ -13,7 +13,7 @@
                  gerbil-ascent-binary-destination-end
                  gerbil-ascent-visit-admitted-view-parts!)
         (only-in "scheme-checked.ss" relational-scalar?))
-(export gerbil-ascent-make-source-cut gerbil-ascent-source-cut-rows
+(export source-slot packed-source-backing edge-journal affine-source source-cut gerbil-ascent-make-source-cut gerbil-ascent-source-cut-rows
         gerbil-ascent-source-cut-update gerbil-ascent-source-cut-scalar?
         gerbil-ascent-source-cut-export-mask gerbil-ascent-source-cut-initial-lane
         gerbil-ascent-source-cut-terminal-slot gerbil-ascent-source-cut-edit-edge
@@ -30,8 +30,7 @@
 ;;; Newest-first is the evaluator's initial lane. Appends allocate one
 ;;; detached outer pair per admitted occurrence and borrow the old suffix.
 ;;; Force the chronological view only when the declaration needs it.
-;; : (-> OwnedRows Natural Boolean SourceSlot)
-(def (published-source-slot newest-first count scalar?)
+(def (published-source-slot (newest-first : :list) (count : :fixnum) scalar?) => source-slot
   (make-source-slot newest-first (delay-atomic (reverse newest-first)) count scalar? #f #f #f))
 
 (def (source-slot-newest-first (slot :- source-slot))
@@ -115,13 +114,14 @@
           (make-paged-binary-visitors parts parts export copy 0 stage)
           (make-ordered-binary-visitors parts parts export))))))
 
-(def (packed-source-view cells count ascending? (indexed? #t))
+(def (packed-source-view cells (count : :fixnum) ascending? (indexed? #t))
   (binary-source-view count ascending? indexed?
     (lambda (i) (##s64vector-ref cells (fx* i 2)))
     (lambda (i) (##s64vector-ref cells (fx+ (fx* i 2) 1)))
     (lambda (destination start) (s64vector-copy! destination start cells))))
 
-(def (make-affine-source-slot count left right left-stride right-stride)
+(def (make-affine-source-slot (count : :fixnum) (left : :fixnum) (right : :fixnum)
+                              (left-stride : :fixnum) (right-stride : :fixnum)) => source-slot
   (defrule (left-at i) (fx+ left (fx* i left-stride)))
   (defrule (right-at i) (fx+ right (fx* i right-stride)))
   (def (copy! destination start)
@@ -143,13 +143,14 @@
         (lambda (i) (left-at i)) (lambda (i) (right-at i)) copy!)
       #f #f)))
 
-(def (fixnum-binary-row? row)
-  (and (pair? row) (pair? (cdr row)) (null? (cddr row))
-       (fixnum? (car row)) (fixnum? (cadr row))))
+(def (fixnum-binary-row? row) => :boolean
+  (if (and (pair? row) (pair? (cdr row)) (null? (cddr row))
+           (fixnum? (car row)) (fixnum? (cadr row)))
+    #t #f))
 
 ;; Bound the ordinal by both the product and the resulting field.
 ;; Generic arithmetic here allows an intermediate difference to be a bignum.
-(def (affine-last-ordinal first stride cap)
+(def (affine-last-ordinal (first : :fixnum) (stride : :fixnum) (cap : :fixnum))
   (cond
    ((fx> stride 0)
     (let (hi (##greatest-fixnum))
@@ -186,13 +187,13 @@
                                            (fxwrap+ x dx) (fxwrap+ y dy)))))))
                           (else #f))))))))))
 
-(def (affine-source-slot (source :- affine-source))
+(def (affine-source-slot (source :- affine-source)) => source-slot
   (make-affine-source-slot source.count source.left source.right
     source.left-stride source.right-stride))
 
 ;; Copy the admitted occurrence stream into private cells. A mismatch takes
 ;; the ordinary capture route before the new slot can be installed.
-(def (make-packed-source-slot (backing :- packed-source-backing) count)
+(def (make-packed-source-slot (backing :- packed-source-backing) (count : :fixnum)) => source-slot
   (let* ((cells backing.cells) (lane (delay-atomic (packed-source-lane cells))))
     (make-source-slot lane (delay-atomic (reverse (force lane))) count #t
       (and backing.ordered? (packed-source-view cells count backing.ascending?))
@@ -233,16 +234,16 @@
 
 ;; These maps use the persistent STD operations, including for a nested
 ;; origin's targets. No published tree or base buffer is ever changed.
-(def (edge-number-order a b) (cond ((< a b) -1) ((> a b) 1) (else 0)))
-(def (edge-map-get tree left right)
+(def (edge-number-order (a : :integer) (b : :integer)) => :fixnum (cond ((< a b) -1) ((> a b) 1) (else 0)))
+(def (edge-map-get tree (left : :integer) (right : :integer))
   (alet (targets (rbtree-get tree left)) (rbtree-get targets right)))
 
-(def (edge-map-set tree left right value)
+(def (edge-map-set tree (left : :integer) (right : :integer) value)
   (let (targets (or (rbtree-get tree left) (RBTree edge-number-order)))
     (let (next (if value (rbtree-put targets right value) (rbtree-remove targets right)))
       (if (rbtree-empty? next) (rbtree-remove tree left) (rbtree-put tree left next)))))
 
-(def (edit-source-slot (slot :- source-slot) insert? left right count)
+(def (edit-source-slot (slot :- source-slot) insert? (left : :integer) (right : :integer) (count : :fixnum)) => source-slot
   (using (journal (or slot.journal
                      (let (empty (RBTree edge-number-order))
                        (make-edge-journal slot empty empty empty 0)))
@@ -307,7 +308,8 @@
 ;; Only the Actor owner prepares this cut, against the source identity
 ;; certified by the worker's retained graph. Presence is checked there
 ;; before the candidate can be published.
-(def (gerbil-ascent-source-cut-edit-edge (cut :- source-cut) position insert? left right limit)
+(def (gerbil-ascent-source-cut-edit-edge (cut :- source-cut) (position : :fixnum) insert?
+                                         (left : :integer) (right : :integer) (limit : :real)) => source-cut
   (let* ((slots (vector-copy cut.slots))
          (slot (vector-ref slots position))
          (delta (if insert? 1 -1))
@@ -320,7 +322,7 @@
 
 ;; The two slots already own their captured fields. Accept exactly one
 ;; ordered splice and verify the full suffix before returning the edit.
-(def (source-slot-packed-extra (long :- source-slot) (short :- source-slot) checkpoint!
+(def (source-slot-packed-extra (long :- source-slot) (short :- source-slot) (checkpoint! : :procedure)
                               (locate-successor? #f))
   (let ((more (source-slot-cells long)) (less (source-slot-cells short)))
     (and more less
@@ -347,20 +349,21 @@
                                      (and locate-successor? (fx= origin (##s64vector-ref less j))
                                           (##s64vector-ref less (fx+ j 1)))))))))))))))))
 
-(def (same-packed-source? rows cells size)
-  (and cells (fx= size (s64vector-length cells))
-       (let same ((remaining rows) (i 0))
-         (if (fx= i size) (null? remaining)
-           (and (pair? remaining)
-                (let (row (car remaining))
-                  (and (pair? row) (pair? (cdr row)) (null? (cddr row))
-                       (let ((left (car row)) (right (cadr row)))
-                         (and (fixnum? left) (fixnum? right)
-                              (fx= left (##s64vector-ref cells i))
-                              (fx= right (##s64vector-ref cells (fx+ i 1)))
-                              (same (cdr remaining) (fx+ i 2)))))))))))
+(def (same-packed-source? rows cells (size : :fixnum)) => :boolean
+  (if (and cells (fx= size (s64vector-length cells))
+           (let same ((remaining rows) (i 0))
+             (if (fx= i size) (null? remaining)
+               (and (pair? remaining)
+                    (let (row (car remaining))
+                      (and (pair? row) (pair? (cdr row)) (null? (cddr row))
+                           (let ((left (car row)) (right (cadr row)))
+                             (and (fixnum? left) (fixnum? right)
+                                  (fx= left (##s64vector-ref cells i))
+                                  (fx= right (##s64vector-ref cells (fx+ i 1)))
+                                  (same (cdr remaining) (fx+ i 2))))))))))
+    #t #f))
 
-(def (capture-packed-source-slot rows size count recursive-source?)
+(def (capture-packed-source-slot (rows : :list) (size : :fixnum) (count : :fixnum) recursive-source?)
   (let (cells (make-s64vector size))
     (let capture ((rest rows) (i 0) (last #f) (direction 0))
       (if (fx= i size)
@@ -390,7 +393,7 @@
                                     (##s64vector-set! cells (fx+ i 1) right)
                                     (capture (cdr rest) (fx+ i 2) left direction)))))))))))))
 
-(def (try-packed-source-slot rows count (current #f) (alternate #f) (recursive-source? #f))
+(def (try-packed-source-slot (rows : :list) count (current #f) (alternate #f) (recursive-source? #f))
   (and (fixnum? count) (<= 32 count #x3fffffff) (fixnum? (* count 2))
        (let* ((size (fx* count 2))
               (reused (cond ((and current
@@ -404,19 +407,19 @@
            (make-packed-source-slot reused count)
            (capture-packed-source-slot rows size count recursive-source?)))))
 
-(def (source-position positions name)
+(def (source-position (positions :~ hash-table?) name)
   (let (slot (hash-get positions name))
     (unless slot (error "unknown ASCENT relation" name))
     (- slot 1)))
 
 ;; A declared width bounds tuple validation even for an improper or cyclic
 ;; row. Count the already validated occurrences before budget preflight.
-(def (source-row-count! arities position name rows)
+(def (source-row-count! (arities : :vector) (position : :fixnum) name rows)
   (def (invalid) (error "invalid ASCENT actor Session source rows" name rows))
-  (def (tuple? row remaining)
+  (def (tuple? row (remaining :- :fixnum)) => :boolean
     (if (zero? remaining)
-      (null? row)
-      (and (pair? row) (tuple? (cdr row) (- remaining 1)))))
+      (if (null? row) #t #f)
+      (if (and (pair? row) (tuple? (cdr row) (- remaining 1))) #t #f)))
   (let (width (vector-ref arities position))
     (unless (list? rows) (invalid))
     (for/fold (total 0) (row (in-list rows))
@@ -425,7 +428,7 @@
 
 ;; Classify the owned copy without changing which host values are admitted.
 ;; The classification describes the same atoms just copied, never the caller.
-(def (copy-source-rows rows tail scalar?)
+(def (copy-source-rows (rows : :list) (tail : :list) scalar?)
   (let (count 0)
     (let (reversed
           (foldl
@@ -438,9 +441,8 @@
            tail rows))
       (values reversed count scalar?))))
 
-;; : (-> NamePositions Arities [(Name . Rows)] (Maybe Natural) SourceCut)
-(def (gerbil-ascent-make-source-cut positions arities sources
-                                    (packed-source #f) (recursive-source? #f))
+(def (gerbil-ascent-make-source-cut (positions :~ hash-table?) (arities : :vector) (sources : :list)
+                                    (packed-source #f) (recursive-source? #f)) => source-cut
   (let ((slots (make-vector (vector-length arities))) (count 0))
     (for-each
      (lambda (entry)
@@ -460,37 +462,35 @@
 
 ;; Any target seed keeps the normal evaluator. The exact cut was already
 ;; validated and charged for source admission before the worker reads it.
-(def (gerbil-ascent-source-cut-terminal-slot (cut :- source-cut) source target input-limit output-limit)
+(def (gerbil-ascent-source-cut-terminal-slot (cut :- source-cut) (source : :fixnum) (target : :fixnum)
+                                             (input-limit : :real) (output-limit : :real))
   (and (zero? (source-slot-count (vector-ref cut.slots target)))
        (<= cut.count input-limit)
        (<= cut.count output-limit)
        (vector-ref cut.slots source)))
 
-;; : (-> SourceCut Natural Rows)
-(def (gerbil-ascent-source-cut-rows cut position)
-  (force (source-slot-rows (vector-ref (source-cut-slots cut) position))))
+(def (gerbil-ascent-source-cut-rows (cut :- source-cut) (position : :fixnum))
+  (force (source-slot-rows (vector-ref cut.slots position))))
 
-;; : (-> SourceCut Boolean)
-(def (gerbil-ascent-source-cut-scalar? (cut :- source-cut))
-  (let (slots cut.slots)
-    (let check ((index 0))
-      (or (= index (vector-length slots))
-          (and (source-slot-scalar? (vector-ref slots index)) (check (+ index 1)))))))
+(def (gerbil-ascent-source-cut-scalar? cut) => :boolean
+  (using (cut :- source-cut)
+    (let (slots cut.slots)
+      (if (let check ((index 0))
+            (or (= index (vector-length slots))
+                (and (source-slot-scalar? (vector-ref slots index)) (check (+ index 1)))))
+        #t #f))))
 
 ;;; Borrow the owner lane through the exact admitted Actor input cut.
 ;;; Mutable atom keys remain on the ordinary admission path.
-;; : (-> SourceCut Natural (Maybe SourceSlot))
-(def (gerbil-ascent-source-cut-initial-lane (cut :- source-cut) position)
+(def (gerbil-ascent-source-cut-initial-lane (cut :- source-cut) (position : :fixnum))
   (using (slot (vector-ref cut.slots position) :- source-slot)
     (and slot.scalar? slot)))
 
 ;;; Only slots containing input rows can expose source-cut row pairs.
-;; : (-> SourceCut (Vector Boolean))
 (def (gerbil-ascent-source-cut-export-mask (cut :- source-cut))
   (vector-map (lambda (slot) (> (source-slot-count slot) 0)) cut.slots))
 
 ;; gerbil-ascent-source-cut-update
-;; : (-> SourceCut NamePositions Arities [(Name . Rows)] Boolean Natural SourceCut)
 ;; | doc m%
 ;;     Prepare a detached source transaction by dense relation position. Retain
 ;;     input multiplicity in the budget, validate all rows before duplicates,
@@ -504,7 +504,8 @@
 ;;     ;; => a new cut; cut still owns its previous rows
 ;;     ```
 ;;   %
-(def (gerbil-ascent-source-cut-update cut positions arities replacements append? limit)
+(def (gerbil-ascent-source-cut-update (cut :- source-cut) (positions :~ hash-table?) (arities : :vector)
+                                      (replacements : :list) append? (limit : :real)) => source-cut
   (let* ((packed-source (source-cut-packed-source cut))
          (prepared (map (lambda (entry)
                        (let* ((position (source-position positions (car entry)))

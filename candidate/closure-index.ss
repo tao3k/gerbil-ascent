@@ -8,8 +8,7 @@
 (defstruct closure-relation (rows members source) final: #t)
 
 ;;; Intentional raw data record: a verified replay owns finite membership tables; ordered source rows remain enumeration and budget authority.
-;; : (-> VerifiedClosure SourceRelations ClosureIndex)
-(def (make-closure-index closure (sources []))
+(def (make-closure-index (closure : :list) (sources []))
   (let (index (make-hash-table-eq size: (length closure)))
     (for-each
      (lambda (entry)
@@ -24,19 +23,15 @@
                   (list->vector (caddr entry)))) sources)
     index))
 
-;; : (-> ClosureIndex Symbol ClosureRelation)
-(def (closure-entry index name)
+(def (closure-entry (index :~ hash-table?) (name : :symbol))
   (or (hash-get index name) (error "candidate is missing inspected entry" name)))
 
-;; : (-> ClosureIndex Symbol Rows)
-(def (closure-index-rows index name)
+(def (closure-index-rows (index :~ hash-table?) (name : :symbol))
   (closure-relation-rows (closure-entry index name)))
 
-;; : (-> ClosureIndex Symbol GroundRow Boolean)
-(def (closure-index-member? index name row)
-  (and (hash-get (closure-relation-members (closure-entry index name)) row) #t))
+(def (closure-index-member? (index :~ hash-table?) (name : :symbol) row) => :boolean
+  (if (hash-get (closure-relation-members (closure-entry index name)) row) #t #f))
 
-;; : (-> ClosureIndex Symbol (Maybe SourceVector))
-(def (closure-index-source index name)
+(def (closure-index-source (index :~ hash-table?) (name : :symbol))
   (let (entry (hash-get index name))
     (and entry (closure-relation-source entry))))

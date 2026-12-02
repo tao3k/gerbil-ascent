@@ -4,6 +4,7 @@
 
 ;;; Insertion changes for the finite positive relation operator graph.
 (import (only-in "operator.ss"
+                 relational-op?
                  relational-op-kind relational-op-inputs
                  relational-op-data relational-transform?
                  relational-transform-parameter
@@ -49,7 +50,7 @@
 
 ;;; Closing the root with an empty input checks captures without borrowing or
 ;;; duplicating the request rows; only captured finite rows enter this table.
-(def (change-analysis transformer)
+(def (change-analysis (transformer :~ relational-transform?))
   (operator-analysis-checked-rows
    (analyze-operator-graph
     (relational-op-apply transformer
@@ -58,7 +59,7 @@
 
 ;;; Build ordered buckets from admitted private rows. Never expose these row
 ;;; tails: every public result is still independently copied before publication.
-(def (ordered-mapping-index node rows)
+(def (ordered-mapping-index (node :~ relational-op?) (rows : :list))
   (let* ((width (vector-ref (relational-op-data node) 0))
          (index (make-hash-table))
          (keys (with-list-builder (put!)
@@ -69,7 +70,7 @@
     (for-each (lambda (key) (hash-put! index key (reverse! (hash-ref index key)))) keys)
     index))
 
-(def (capture-mapping-indexes checked-rows)
+(def (capture-mapping-indexes (checked-rows :~ hash-table?))
   (let (indexes (make-hash-table-eq))
     (hash-for-each (lambda (node rows)
       (when (eq? (relational-op-kind node) 'flatmap)
@@ -125,18 +126,19 @@
 
 ;;; This private entry consumes either this call's admission or a plan's owned
 ;;; admission. Every request-mutated environment/index is invocation-owned.
-(def (delta-change/admitted transformer checked-rows before added row-limit captured-indexes)
+(def (delta-change/admitted (transformer :~ relational-transform?) (checked-rows :~ hash-table?)
+                            before added row-limit captured-indexes)
   (unless (or (eqv? row-limit +inf.0) (and (exact-integer? row-limit) (> row-limit 0)))
     (error "delta row limit must be positive" row-limit))
   (let* ((arity (relational-transform-input-arity transformer))
          (old-input (relational-copy-rows before arity))
          (new-input (relational-copy-rows added arity)))
-    (def (normalize rows)
+    (def (normalize (rows : :list))
       (let (unique (delete-duplicates/hash rows))
         (when (> (length unique) row-limit)
           (error "operator delta row limit exceeded" row-limit))
         unique))
-    (def (difference rows old)
+    (def (difference (rows : :list) (old : :list))
       ;; Every caller supplies normalized, bounded sets. Filtering preserves
       ;; both uniqueness and order; a second normalization has no work to do.
       (cond
@@ -148,12 +150,12 @@
          (let (seen (make-hash-table))
            (for-each (cut hash-put! seen <> #t) old)
            (filter (lambda (row) (not (hash-key? seen row))) rows)))))
-    (def (union left right)
+    (def (union (left : :list) (right : :list))
       (cond
         ((null? left) right)
         ((null? right) left)
         (else (normalize (append left right)))))
-    (def (join left right left-key right-key)
+    (def (join (left : :list) (right : :list) (left-key : :fixnum) (right-key : :fixnum))
       (normalize
        (append-map
         (lambda (left-row)
@@ -165,10 +167,10 @@
                           (list-ref right-row right-key)))
                 right)))
         left)))
-    (def (select rows column value)
+    (def (select (rows : :list) (column : :fixnum) value)
       (normalize
        (filter (lambda (row) (equal? (list-ref row column) value)) rows)))
-    (def (project rows columns)
+    (def (project (rows : :list) (columns : :list))
       (normalize
        (map (lambda (row)
               (map (lambda (column) (list-ref row column)) columns))
@@ -177,14 +179,14 @@
     ;; owners instead read their immutable capture indexes; neither path shares
     ;; a mutable request environment or publishes internal row spines.
     (def mapping-indexes #f)
-    (def (mapping-index node)
+    (def (mapping-index (node :~ relational-op?))
       (or (and mapping-indexes (hash-get mapping-indexes node))
           (let (index (ordered-mapping-index node (hash-ref checked-rows node)))
             (unless mapping-indexes
               (set! mapping-indexes (make-hash-table-eq)))
             (hash-put! mapping-indexes node index)
             index)))
-    (def (scan-mapping node row)
+    (def (scan-mapping (node :~ relational-op?) (row : :list))
       (let* ((data (relational-op-data node))
              (width (vector-ref data 0)))
         (with-list-builder (put!)
@@ -193,7 +195,7 @@
              (when (equal? row (take entry width))
                (put! (list-tail entry width))))
            (hash-ref checked-rows node)))))
-    (def (flatmap node rows)
+    (def (flatmap (node :~ relational-op?) (rows : :list))
       (if (null? rows) []
         (let* ((published (and mapping-indexes
                                (hash-get mapping-indexes node)))
@@ -208,7 +210,7 @@
     ;;; Bindings contain (before . added) sets. Replacing every binding by
     ;;; its grown set and an empty delta makes external changes stable while
     ;;; a recursive frontier advances through its fixed-point body.
-    (def (grown-environment environment)
+    (def (grown-environment (environment : :list))
       (map (lambda (binding)
              (cons (car binding)
                    (cons (union (cadr binding) (cddr binding)) [])))
@@ -217,7 +219,7 @@
     ;;; not force an old join result; old operands are read only for cross
     ;;; terms that have a nonempty changing side. Nested fixed points use
     ;;; the complete change path until they have their own derivative.
-    (def (derivative node environment)
+    (def (derivative (node :~ relational-op?) (environment : :list))
       (let ((kind (relational-op-kind node))
             (inputs (relational-op-inputs node))
             (data (relational-op-data node)))
@@ -273,7 +275,7 @@
            (let-values (((_base delta) (change node environment)))
              delta))
           (else (error "unsupported delta operator node" kind)))))
-    (def (change node environment)
+    (def (change (node :~ relational-op?) (environment : :list))
       (let ((kind (relational-op-kind node))
             (inputs (relational-op-inputs node))
             (data (relational-op-data node)))

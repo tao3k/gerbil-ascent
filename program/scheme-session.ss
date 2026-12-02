@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .ref)
         (only-in :clan/poo/type validate)
         (only-in :std/list/list find))
-(export relational-open-session relational-open-program-session
+(export relational-session relational-program-session relational-open-session relational-open-program-session
         relational-open-program-session/choice
         relational-session-append-source! relational-session-replace-source!
         relational-session-replace-sources! relational-session-transaction!
@@ -42,20 +42,20 @@
              (cons name (.ref relation 'arity))))
          sources)))
 
-(def (relational-open-session program)
+(def (relational-open-session program) => relational-session
   (let* ((snapshot (relational-snapshot-program program))
          (arities (relational-source-arities snapshot)))
     (make-relational-session
      (gerbil-ascent-open-session snapshot)
      arities)))
 
-(def (relational-open-program-session program)
+(def (relational-open-program-session program) => relational-program-session
   (open-program-session program #f #f))
 
-(def (relational-open-program-session/choice program receive (defer-result? #f))
+(def (relational-open-program-session/choice program receive (defer-result? #f)) => relational-program-session
   (open-program-session program receive defer-result?))
 
-(def (open-program-session program receive-choice-operations defer-result?)
+(def (open-program-session program receive-choice-operations defer-result?) => relational-program-session
   (let* ((snapshot (relational-snapshot-program program))
          (arities (relational-source-arities snapshot)))
     ;; Compiled programs may contain derived relations. Their query handles
@@ -67,7 +67,7 @@
        (gerbil-ascent-open-session snapshot))
      arities)))
 
-(def (relational-replace-source/checked! engine arities name rows)
+(def (relational-replace-source/checked! engine (arities : :list) name rows)
   (let (arity (and (symbol? name) (assq name arities)))
     (unless arity
       (error "relation is not a source in this session" name))
@@ -79,7 +79,7 @@
 ;;; Insert one checked source row into the retained positive session. The
 ;;; underlying session decides whether its admitted plan can reuse deltas;
 ;;; a caller still observes results only after a completed run.
-(def (relational-append-source/checked! engine arities name row)
+(def (relational-append-source/checked! engine (arities : :list) name row)
   (let (arity (and (symbol? name) (assq name arities)))
     (unless arity
       (error "relation is not a source in this session" name))
@@ -114,7 +114,7 @@
 ;;; Both named programs and composed fragments share one checked source
 ;;; replacement boundary. Nothing enters the Session before all rows have
 ;;; been copied and every source name has passed arity and uniqueness checks.
-(def (relational-checked-replacements arities entries)
+(def (relational-checked-replacements (arities : :list) entries)
   (unless (and (list? entries) (pair? entries))
     (error "relational transaction requires source updates" entries))
   (let (seen (make-hash-table-eq))
@@ -134,7 +134,7 @@
      entries)))
 
 ;;; Resolve exported source authority before reading any proposed rows.
-(def (relational-session-source-name session fragment label)
+(def (relational-session-source-name (session :- relational-session) fragment label)
   (let (name (relational-export fragment label))
     (unless (and (memq name (.ref fragment 'source-handles))
                  (assq name (relational-session-source-arities session)))
@@ -162,7 +162,7 @@
 
 ;;; Both dynamic and prepared transactions use the same complete admission
 ;;; and native commit boundary. Selection never authorizes unchecked rows.
-(def (relational-session-commit-entries! session entries)
+(def (relational-session-commit-entries! (session :- relational-session) (entries : :list))
   (make-relational-solution
    (gerbil-ascent-session-replace-sources!
     (relational-session-engine session)
@@ -170,8 +170,6 @@
      (relational-session-source-arities session) entries))))
 
 ;; relational-session-prepare-transaction
-;;   : (-> RelationalSession (List (Pair Fragment Symbol))
-;;          (-> (List Rows) RelationalSolution))
 ;;   | doc m%
 ;;       Fix an ordered nonempty source checklist for one retained Session.
 ;;       Preparation resolves authority without changing rows or running the
@@ -187,7 +185,7 @@
 ;;       (replace-input (list '((0 1) (1 2))))
 ;;       ```
 ;;     %
-(def (relational-session-prepare-transaction session sources)
+(def (relational-session-prepare-transaction session sources) => :procedure
   (unless (relational-session? session)
     (error "relational transaction requires a session" session))
   (unless (and (list? sources) (pair? sources))
@@ -214,7 +212,6 @@
        session (map cons names batches)))))
 
 ;; relational-session-prepare-replacements
-;;   : (-> RelationalSession Fragment (-> (List (Pair Symbol Rows)) RelationalSolution))
 ;;   | doc m%
 ;;       Retain one fragment's batch writer in a fixed Session. Repeated
 ;;       ordered source checklists reuse their checked transaction selection.
@@ -229,7 +226,7 @@
 ;;       (replace-sources (list (cons 'edge '((1 2)))))
 ;;       ```
 ;;     %
-(def (relational-session-prepare-replacements session fragment)
+(def (relational-session-prepare-replacements session fragment) => :procedure
   (unless (relational-session? session)
     (error "relational transaction requires a session" session))
   (validate GerbilAscentFragmentContract fragment)

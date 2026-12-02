@@ -7,7 +7,7 @@
         (only-in :clan/poo/type validate)
         (only-in :gerbil-ascent/core/positive-plan current-positive-plan-cost positive-plan-cost-begin!)
         (only-in "types.ss" GerbilAscentSessionContract gerbil-ascent-fact-limit?))
-(export make-engine-state engine-state-public
+(export engine-state make-engine-state engine-state-public
         gerbil-ascent-admit-engine
         engine-state-append-source! engine-state-replace-source! engine-state-run
         engine-state-run-timeout engine-state-analysis engine-state-schema
@@ -70,8 +70,7 @@
       (error "invalid ASCENT program bounds"))
     (values relations rules input-limit derived-limit output-limit)))
 
-;; : (-> EngineState Session)
-(def (engine-state-public state)
+(def (engine-state-public (state : engine-state))
   (validate GerbilAscentSessionContract
     (.o (:: @ (.ref GerbilAscentSessionContract 'proto))
       (.append-source! (engine-state-append-source! state))

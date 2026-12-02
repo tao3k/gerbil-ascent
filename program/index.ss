@@ -26,7 +26,7 @@
                            gerbil-ascent-index-row-snapshot/arity
                            gerbil-ascent-index-row-vector/arity)
                    (gerbil-ascent-index-key row-key)))
-(export gerbil-ascent-make-row-indexes row-indexes-rows row-indexes-old-rows row-indexes-publish-old-tail! row-indexes-visit-parts row-indexes-advance! row-indexes-plan-atoms! row-indexes-plan-rules! row-indexes-plan-actions! row-indexes-plan-positive-rules! row-indexes-prefix-cut
+(export row-indexes provider-row-witness gerbil-ascent-make-row-indexes row-indexes-rows row-indexes-old-rows row-indexes-publish-old-tail! row-indexes-visit-parts row-indexes-advance! row-indexes-plan-atoms! row-indexes-plan-rules! row-indexes-plan-actions! row-indexes-plan-positive-rules! row-indexes-prefix-cut
         gerbil-ascent-make-source-row-indexes row-indexes-recycle-source!
         source-row-indexes-bind!)
 
@@ -37,7 +37,6 @@
 ;;; Public metadata adapters feed one synchronous, owner-controlled collector.
 ;;; Physical state admission precedes traversal; unused metadata stays borrowed.
 ;; row-indexes-plan-atoms!
-;; : (-> RowIndexes (-> AdmittedAtoms Void))
 ;; | doc m%
 ;;     Return the owner-bound atom registration procedure. Borrow immutable atom
 ;;     descriptors; detach retained requirement spines before publication.
@@ -48,18 +47,18 @@
 ;;     ((row-indexes-plan-atoms! indexes) atoms)
 ;;     ```
 ;;   %
-(def (row-indexes-plan-atoms! indexes)
+(def (row-indexes-plan-atoms! (indexes : row-indexes)) => :procedure
   (lambda (atoms)
     ((row-indexes-plan! indexes) (lambda (accept!) (for-each accept! atoms)))))
 
-(def (visit-action-atoms! actions accept!)
+(def (visit-action-atoms! (actions : :list) (accept! : :procedure))
   (for-each (lambda (action)
               (let (atom (vector-ref action 0))
                 (when (vector? atom) (accept! atom)))) actions))
 
 ;;; Sharing consumes relation/column requirements, not expression identities.
 ;;; Keep the first representative in source order; terms remain unevaluated.
-(def (collect-sharing-atoms visit! providers)
+(def (collect-sharing-atoms (visit! : :procedure) (providers : :vector))
   (let (seen (make-vector (vector-length providers) #f))
     (with-list-builder (collect!)
       (def (accept! atom)
@@ -82,7 +81,7 @@
 (defstruct provider-row-member (ordinal key occurrences) final: #t)
 (defstruct provider-row-witness (members counts single-column packed-width) final: #t)
 
-(def (checked-provider-rows rows terms witness key packed-consumer?)
+(def (checked-provider-rows rows (terms : :list) (witness :- provider-row-witness) key packed-consumer?)
   ;; Shape admission and spine detachment share one bounded traversal. The
   ;; entire packet still precedes membership, coverage and term callbacks.
   ;; The witness belongs to this physical entry's all/delta version.
@@ -124,8 +123,7 @@
 
 ;;; Extend the same value classes only after source admission. Their identity
 ;;; stays stable for the physical version; packet-local counters never escape.
-;; : (-> ProviderRowWitness Rows Columns ProviderRowWitness)
-(def (extend-provider-row-witness! witness rows columns)
+(def (extend-provider-row-witness! (witness :- provider-row-witness) (rows : :list) (columns : :list)) => provider-row-witness
   (let ((members (provider-row-witness-members witness))
         (counts (provider-row-witness-counts witness))
         (column (provider-row-witness-single-column witness))
@@ -148,7 +146,7 @@
 ;;; Pack only when the initial literal lookup must cover the entire source
 ;;; cut. This bounds the extra witness vectors by the returned packet. A
 ;;; selective lookup would pay to encode every source row for few results.
-(def (provider-packed-width rows columns atom)
+(def (provider-packed-width (rows : :list) (columns : :list) (atom : :vector))
   (match (vector-ref atom 4)
     ([['literal . key]]
      (and (fixnum? key)
@@ -159,8 +157,7 @@
                         (length terms)))))))
     (else #f)))
 
-;; : (-> Rows Columns (Maybe Nat) ProviderRowWitness)
-(def (build-provider-row-witness rows columns packed-width)
+(def (build-provider-row-witness (rows : :list) (columns : :list) packed-width) => provider-row-witness
   (let (members (if (and packed-width (length>=n? rows 4096))
                   (make-hash-table size: 2048)
                   (make-hash-table)))
@@ -174,8 +171,6 @@
 ;;; The three execution owners supply admitted metadata, never row snapshots
 ;;; or evaluated key expressions, and retain their own independent roots.
 ;; row-indexes-plan-rules!
-;; : (forall (i r) (-> (RowIndexes i) [(RulePlan r)] Void))
-;; : (-> RowIndexes AdmittedRulePlans Void)
 ;; | doc m%
 ;;     Register logical atoms in original rule and clause order. Negative and
 ;;     aggregate lookup requirements retain their admitted atom metadata.
@@ -187,7 +182,7 @@
 ;;     ;; => registers engine-owned logical lookup requirements
 ;;     ```
 ;;   %
-(def (row-indexes-plan-rules! indexes rules (small-exact? #f) (empty-reuse? #f))
+(def (row-indexes-plan-rules! (indexes : row-indexes) (rules : :list) (small-exact? #f) (empty-reuse? #f))
   ((row-indexes-plan! indexes)
    (lambda (accept!)
      (for-each (lambda (rule)
@@ -197,8 +192,6 @@
                            (vector-ref rule 1))) rules)) small-exact? empty-reuse?))
 
 ;; row-indexes-plan-actions!
-;; : (forall (i a) (-> (RowIndexes i) [(CompiledAction a)] Void))
-;; : (-> RowIndexes AdmittedPositiveActions Void)
 ;; | doc m%
 ;;     Register immutable compiled lookup atoms for a private worker. Do not
 ;;     evaluate callbacks, reorder actions or share the worker's physical roots.
@@ -210,12 +203,11 @@
 ;;     ;; => registers worker-owned compiled lookup requirements
 ;;     ```
 ;;   %
-(def (row-indexes-plan-actions! indexes actions)
+(def (row-indexes-plan-actions! (indexes : row-indexes) (actions : :list))
   ((row-indexes-plan! indexes) (cut visit-action-atoms! actions <>)))
 
 ;;; SCC rule wrappers share admitted bodies; never flatten their action lists.
 ;; row-indexes-plan-positive-rules!
-;; : (-> RowIndexes [PositiveRule] Void)
 ;; | doc m%
 ;;     Register lookup requirements from admitted SCC rule wrappers in rule and
 ;;     action order. The index owner decides whether collection is needed.
@@ -226,7 +218,7 @@
 ;;     (row-indexes-plan-positive-rules! indexes component-rules)
 ;;     ```
 ;;   %
-(def (row-indexes-plan-positive-rules! indexes rules)
+(def (row-indexes-plan-positive-rules! (indexes : row-indexes) (rules : :list))
   ((row-indexes-plan! indexes)
    (lambda (accept!)
      (for-each (lambda (rule)
@@ -253,7 +245,6 @@
 (defstruct old-tail-cut (all-version delta-version rows) final: #t)
 
 ;; gerbil-ascent-make-row-indexes
-;;   : (-> Rows Rows Sizes Sizes Versions Versions Providers RowIndexes)
 ;;   | doc m%
 ;;       Own all/delta physical caches for one engine. The engine updates the
 ;;       supplied row, size and version vectors; indexes extend only admitted rows.
@@ -265,14 +256,15 @@
 ;;       ;; => engine-local lookup and incremental extension procedures
 ;;       ```
 ;;     %
-(def (gerbil-ascent-make-row-indexes all delta all-size delta-size all-version delta-version index-providers (required? #t))
+(def (gerbil-ascent-make-row-indexes (all : :vector) (delta : :vector)
+                                     (all-size : :vector) (delta-size : :vector)
+                                     (all-version : :vector) (delta-version : :vector)
+                                     (index-providers : :vector) (required? #t))
   (if required?
     (make-required-row-indexes all delta all-size delta-size all-version delta-version index-providers #f)
     empty-row-indexes))
 
 ;; gerbil-ascent-make-source-row-indexes
-;; : (forall (r p) (-> (Vector [r]) (Vector Natural) (Vector Natural) p RowIndexes))
-;; : (-> SourceRowsVector SourceSizes SourceVersions NativeIndexProvider RowIndexes)
 ;; | doc m%
 ;;     Own exactly one total lane for a single-worker Session. The owner may
 ;;     recycle its private canonical table storage after all workers join.
@@ -284,13 +276,16 @@
 ;;     ;; => a native indexed reader with a cleared-table replay operation
 ;;     ```
 ;;   %
-(def (gerbil-ascent-make-source-row-indexes total sizes version provider)
+(def (gerbil-ascent-make-source-row-indexes (total : :vector) (sizes : :vector) (version : :vector) provider) => row-indexes
   (make-required-row-indexes total (vector []) sizes '#(0) version '#(0)
     (vector provider) #t))
 
 ;;; Boundary: Each engine owns the mutable cache cells created here.
 ;;; Invariant: Failed publication revokes versions before another reader can reuse an entry.
-(def (make-required-row-indexes all delta all-size delta-size all-version delta-version index-providers recycle-source?)
+(def (make-required-row-indexes (all : :vector) (delta : :vector)
+                                (all-size : :vector) (delta-size : :vector)
+                                (all-version : :vector) (delta-version : :vector)
+                                (index-providers : :vector) recycle-source?) => row-indexes
   ;; Allocate a physical lane only on demand. The ordinary route retains its
   ;; scan threshold; qualified pure plans may reuse exact bound-key indexes
   ;; below that threshold, through the same versioned entries.

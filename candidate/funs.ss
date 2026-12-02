@@ -15,16 +15,15 @@
 ;;; Proper, stable row lists: retain the original length-and-support semantics,
 ;;; including equal supports with different duplicate multiplicities. Ordered
 ;;; equality needs no index; otherwise private structural indexes own lookup.
-;; : (forall (row) (-> (List row) (List row) Boolean))
-;; : (-> GroundRows GroundRows Boolean)
-(def (candidate-same-row-set? left right)
-  (and (= (length left) (length right))
-       (or (equal? left right)
-           (let ((a (make-hash-table)) (b (make-hash-table)))
-             (for-each (lambda (row) (hash-put! a row #t)) left)
-             (for-each (lambda (row) (hash-put! b row #t)) right)
-             (and (= (hash-length a) (hash-length b))
-                  (andmap (lambda (row) (and (hash-get b row) #t)) left))))))
+(def (candidate-same-row-set? (left : :list) (right : :list)) => :boolean
+  (if (and (= (length left) (length right))
+           (or (equal? left right)
+               (let ((a (make-hash-table)) (b (make-hash-table)))
+                 (for-each (lambda (row) (hash-put! a row #t)) left)
+                 (for-each (lambda (row) (hash-put! b row #t)) right)
+                 (and (= (hash-length a) (hash-length b))
+                      (andmap (lambda (row) (and (hash-get b row) #t)) left)))))
+    #t #f))
 
 (def (candidate-schema-of snapshot spec)
   (append
@@ -32,7 +31,7 @@
         (reasoning-snapshot-relations snapshot))
    (reasoning-candidate-relations spec)))
 
-(def (candidate-required-entry name index)
+(def (candidate-required-entry (name : :symbol) (index : :list))
   (or (assq name index)
       (error "candidate is missing inspected entry" name)))
 
@@ -51,7 +50,7 @@
 ;;       ;; => ((?x . 2))
 ;;       ```
 ;;     %
-(def (candidate-bind-atom atom row prior)
+(def (candidate-bind-atom (atom : :list) (row : :list) (prior : :list))
   (let loop ((terms (cdr atom)) (values row) (bindings prior))
     (if (null? terms)
       bindings
@@ -84,7 +83,7 @@
 ;;       ;; => ((?x . 2))
 ;;       ```
 ;;     %
-(def (candidate-fixed-clause clause bindings)
+(def (candidate-fixed-clause (clause : :list) (bindings : :list))
   (let* ((mode (car clause))
          (form (if (eq? mode 'where) (cadr clause) (caddr clause)))
          (inputs (map (lambda (name) (assq name bindings)) (cdr form))))
@@ -127,7 +126,7 @@
 ;;       ;; => ((edge . 0))
 ;;       ```
 ;;     %
-(def (candidate-strata-of schema rules)
+(def (candidate-strata-of (schema : :list) (rules : :list))
   (let (levels (map (lambda (entry) (cons (car entry) 0)) schema))
     (let loop ((round 0))
       (let (changed? #f)

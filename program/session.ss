@@ -26,7 +26,7 @@
 
 (import :gerbil-ascent/core/execution-control)
 
-(export gerbil-ascent-open-session
+(export session-choice-cut gerbil-ascent-open-session
         gerbil-ascent-open-session/choice
         gerbil-ascent-session-append-source!
         gerbil-ascent-session-replace-source!
@@ -41,7 +41,7 @@
                                  measure-rule-times?: (measure-rule-times? #f))
   (open-session program measure-rule-times? #f #f))
 
-(def (gerbil-ascent-open-session/choice program receive (defer-result? #f))
+(def (gerbil-ascent-open-session/choice program (receive : :procedure) (defer-result? #f))
   (open-session program #f receive defer-result?))
 
 (defstruct session-choice-cut (owner branch sources snapshot result publication) final: #t)
@@ -137,13 +137,13 @@
      (lambda (relation index)
        (hash-put! positions (.ref relation 'name) (+ index 1)))
      relations (iota (length relations)))
-    (def (snapshot-copy rows)
+    (def (snapshot-copy (rows : :vector))
       ;; Each accepted snapshot owns its source-log headers. Row spines remain
       ;; persistent, so later appends cannot change a committed snapshot.
       ;; Nested host values are shared: immutability of admitted row values is
       ;; a separate premise, especially for opaque callbacks and providers.
       (vector-map (lambda (state) (cons (car state) (cdr state))) rows))
-    (def (copy-append-row index name row)
+    (def (copy-append-row (index : :fixnum) name row)
       ;; Validate shape before copying; the engine still owns the one field
       ;; callback check and the fact-budget check on this captured row.
       (unless (and (list? row)
@@ -168,9 +168,9 @@
     ;; Source-only snapshots retain the admitted immutable declarations.
     ;; Replacement checks shape/types before publication, and the fresh native
     ;; engine rechecks every materialized row and all original fact budgets.
-    (def (prepare-source-cut rows)
+    (def (prepare-source-cut (rows : :vector))
       (gerbil-ascent-prepare-source-log-snapshot source-snapshot rows))
-    (def (restore! rows)
+    (def (restore! (rows : :vector))
       (set! engine #f)
       (let* ((cut (prepare-source-cut rows))
              (candidate (source-snapshot-program cut))
@@ -195,16 +195,16 @@
       (set! engine-additions (engine-state-source-additions fresh))
       (set! engine-overrides (engine-state-source-overrides fresh))
       (set! engine-base-rows (source-snapshot-rows cut)))
-    (def (attempt thunk)
+    (def (attempt (thunk : :procedure))
       (with-catch
        (lambda (failure) (vector #f failure))
        (lambda () (vector #t (thunk)))))
-    (def (recover! rows failure)
+    (def (recover! (rows : :vector) failure)
       (let (restored (attempt (lambda () (ascent-with-recovery (lambda () (restore! rows))))))
         (unless (vector-ref restored 0)
           (ascent-with-recovery (lambda () (restore! committed)))))
       (raise failure))
-    (def (record-append! index source-state)
+    (def (record-append! (index : :fixnum) (source-state : :pair))
       (let (replacement (vector-ref engine-overrides index))
         (if replacement
           (begin

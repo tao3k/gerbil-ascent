@@ -7,9 +7,7 @@
 ;;; A successful ordered prefix fixes outer bindings. Reduction-local variables
 ;;; disappear at the group boundary: test only outer constraints and repetitions,
 ;;; then read the aggregate operand without building unused binding pairs.
-;; : (forall (row) (-> (Atom row) Operator SymbolSet (Values RowPredicate RowValue)))
-;; : (-> InspectedAtom Operator PrefixBindings (Values RowPredicate RowValue))
-(def (prepare-reduction-row atom operator known)
+(def (prepare-reduction-row (atom : :list) (operator : :list) (known :~ hash-table?))
   (let ((positions (make-hash-table-eq size: (length (cdr atom)))) (index 0))
     (let* ((checks
             (map (lambda (term)

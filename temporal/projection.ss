@@ -6,7 +6,7 @@
 (import (only-in :gerbil-ascent/temporal/value position? valid-time?
                  time-lower time-upper temporal-window-verdict)
         (only-in :gerbil-ascent/temporal/graph temporal-cut-cyclic?))
-(export project-temporal-cut temporal-cut-projection-edges
+(export projection-node project-temporal-cut temporal-cut-projection-edges
         temporal-cut-projection-frontier temporal-cut-projection-rejection)
 (defstruct temporal-cut-projection (edges frontier rejection) final: #t)
 
@@ -14,7 +14,7 @@
 ;;; iteration order; these records never escape into a value or receipt.
 (defstruct projection-node (data member? eligible? outgoing discovery window) final: #t)
 
-(def (projection-index events members)
+(def (projection-index (events : :list) (members : :list))
   (let (table (make-hash-table-eq size: (length events)))
     (for-each (lambda (event)
       ;; Preserve assq's first occurrence for supplied projections as well.
@@ -25,13 +25,16 @@
         (if entry (projection-node-member?-set! entry #t)
             (hash-put! table id (make-projection-node #f #t #f [] #f #f))))) members)
     table))
-(def (cut-member? index id)
-  (let (entry (hash-get index id)) (and entry (projection-node-member? entry))))
-(def (indexed-event index id)
-  (let (entry (hash-get index id)) (and entry (projection-node-data entry))))
-(def (eligible-member? index id)
-  (let (entry (hash-get index id)) (and entry (projection-node-eligible? entry))))
-(def (checked-window-verdict data start end)
+(def (cut-member? (index :~ hash-table?) id) => :boolean
+  (let (entry (hash-get index id))
+    (if (and entry (using (entry :- projection-node) entry.member?)) #t #f)))
+(def (indexed-event (index :~ hash-table?) id)
+  (let (entry (hash-get index id))
+    (and entry (using (entry :- projection-node) entry.data))))
+(def (eligible-member? (index :~ hash-table?) id) => :boolean
+  (let (entry (hash-get index id))
+    (if (and entry (using (entry :- projection-node) entry.eligible?)) #t #f)))
+(def (checked-window-verdict data (start : :integer) (end : :integer)) => :symbol
   ;; Canonical exact points admit a direct comparison. Other admitted bounds
   ;; retain the same three-valued interval formula as the public wrapper.
   (if (exact-integer? data)
@@ -40,19 +43,19 @@
       (cond ((or (>= lower end) (and upper (< upper start))) 'false)
             ((and upper (<= start lower) (< upper end)) 'true)
             (else 'unknown)))))
-(def (select-eligible! index events as-of start end)
+(def (select-eligible! (index :~ hash-table?) (events : :list) as-of start end)
   (for-each (lambda (event)
-    (let (node (hash-ref index (car event)))
-      (when (and (projection-node-member? node) (<= (caddr event) as-of)
-                 (eq? (or (and (eq? event (projection-node-data node))
-                               (projection-node-window node))
+    (using (node (hash-ref index (car event)) :- projection-node)
+      (when (and node.member? (<= (caddr event) as-of)
+                 (eq? (or (and (eq? event node.data)
+                               node.window)
                           (temporal-window-verdict (cadr event) start end)) 'true))
         (projection-node-eligible?-set! node #t)))) events))
 
 ;; Index stable edge ordinals once. Layer discovery may visit parents in any
 ;; order; minimum incoming ordinal recovers the original first-edge witness.
 ;; Discovery entries are #t for settled vertices or an edge for this layer.
-(def (indexed-horizon-frontier edges root horizon index)
+(def (indexed-horizon-frontier (edges : :list) root horizon (index :~ hash-table?))
   (let rank-edges ((rest edges) (rank 0))
     (unless (null? rest)
       (let* ((edge (car rest)) (from (hash-ref index (car edge))))
@@ -88,7 +91,7 @@
                           (loop next (+ depth 1)))))))))))
 
 ;; Zero horizon admits one source-ordered edge pass without building adjacency.
-(def (horizon-frontier edges root horizon index)
+(def (horizon-frontier (edges : :list) root horizon (index :~ hash-table?))
   (if (zero? horizon)
     (let ((root-node (hash-get index root)) (next []))
       (when root-node (projection-node-discovery-set! root-node #t))
@@ -103,8 +106,7 @@
 
 ;;; Project detached coordinates once. Canonical lists own diagnostic order;
 ;;; supplied callback values retain the original evaluation schedule.
-;; : (-> LensData SourceData EventId TemporalCutProjection)
-(def (project-temporal-cut l s root)
+(def (project-temporal-cut (l : :list) (s : :list) root)
   (with (([generation clock start end as-of cut members horizon closed?] l)
          ([_ source-generation source-clock events parents] s))
     (let* ((index (projection-index events members))

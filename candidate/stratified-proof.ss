@@ -31,33 +31,32 @@
 ;;; Exact membership in the independently verified closure proves scalar shape
 ;;; and declared arity. Only the proof grammar's stricter symbol exclusion
 ;;; remains: variable-looking source values and the wildcard are not ground.
-;; : (forall (a) (-> (List a) Boolean))
-;; : (-> VerifiedClosureRow Boolean)
-(def (ground-symbols? row)
-  (andmap (lambda (term)
-            (or (not (symbol? term))
-                (and (not (eq? term '?_)) (not (candidate-variable? term)))))
-          row))
+(def (ground-symbols? row) => :boolean
+  (using (row :- :list)
+    (if (andmap (lambda (term)
+                  (or (not (symbol? term))
+                      (and (not (eq? term '?_)) (not (candidate-variable? term)))))
+                row)
+      #t #f)))
 
 ;;; Exact set equality also rejects a repeated group row. Count each row
 ;;; insertion/probe against the caller's proof-check budget.
-;; : (forall (a) (-> (Rows a) (Rows a) (-> Boolean) Boolean))
-;; : (-> Rows Rows BudgetStep Boolean)
-(def (same-distinct-rows? supplied actual step!)
-  (and (= (length supplied) (length actual))
-       (let ((index (make-hash-table size: (length actual))) (present? #f))
-         ;; One native update hashes/probes a wide row once. The callback is
-         ;; private, synchronous and shared for this exact set comparison.
-         (def (consume! previous) (set! present? previous) #f)
-         (and
-          (andmap (lambda (row)
-                    (and (step!)
-                         (begin (hash-put! index row #t) #t)))
-                  actual)
-          (andmap (lambda (row)
-                    (and (step!)
-                         (begin (hash-update! index row consume! #f) present?)))
-                  supplied)))))
+(def (same-distinct-rows? (supplied : :list) (actual : :list) (step! : :procedure)) => :boolean
+  (if (and (= (length supplied) (length actual))
+           (let ((index (make-hash-table size: (length actual))) (present? #f))
+             ;; One native update hashes/probes a wide row once. The callback is
+             ;; private, synchronous and shared for this exact set comparison.
+             (def (consume! previous) (set! present? previous) #f)
+             (and
+              (andmap (lambda (row)
+                        (and (step!)
+                             (begin (hash-put! index row #t) #t)))
+                      actual)
+              (andmap (lambda (row)
+                        (and (step!)
+                             (begin (hash-update! index row consume! #f) present?)))
+                      supplied))))
+    #t #f))
 
 ;;; Data grammar:
 ;;; (stratified-proof-v1
@@ -121,25 +120,27 @@
                  (query (vector-ref (reasoning-candidate-query spec) 0))
                  (steps 0)
                  (bounded? #f))
-            (def (step!)
+            (def (step!) => :boolean
               (set! steps (+ steps 1))
               (when (> steps proof-work-budget) (set! bounded? #t))
-              (not bounded?))
-            (def (rows name)
+              (if (not bounded?) #t #f))
+            (def (rows (name : :symbol))
               (closure-index-rows model name))
-            (def (node-ref id before relation)
+            (def (node-ref id (before : :fixnum) (relation : :symbol))
               (and (exact-integer? id) (<= 0 id) (< id before)
                    (let (node (vector-ref by-id id))
                      (and (eq? (cadr node) relation) node))))
-            (def (strict-lower? head dependency)
-              (> (cdr (candidate-required-entry head levels))
-                 (cdr (candidate-required-entry dependency levels))))
-            (def (no-match? clause bindings)
-              (andmap (lambda (row)
-                        (and (step!)
-                             (not ((stratified-clause-apply clause) row bindings))))
-                      (rows (stratified-clause-relation clause))))
-            (def (reduction-bindings clause witness bindings before head)
+            (def (strict-lower? (head : :symbol) (dependency : :symbol)) => :boolean
+              (if (> (cdr (candidate-required-entry head levels))
+                     (cdr (candidate-required-entry dependency levels)))
+                #t #f))
+            (def (no-match? (clause : stratified-clause) (bindings : :list)) => :boolean
+              (if (andmap (lambda (row)
+                            (and (step!)
+                                 (not ((stratified-clause-apply clause) row bindings))))
+                          (rows (stratified-clause-relation clause)))
+                #t #f))
+            (def (reduction-bindings (clause : stratified-clause) witness (bindings : :list) (before : :fixnum) (head : :symbol))
               (let ((match-row (stratified-clause-apply clause))
                     (name (stratified-clause-relation clause))
                     (operator (stratified-clause-operator clause)))
@@ -188,7 +189,7 @@
                               (and value
                                    (cons (cons (stratified-clause-output clause) value)
                                          bindings))))))))
-            (def (rule-node-valid? node index)
+            (def (rule-node-valid? (node : :list) (index : :fixnum)) => :boolean
               (let* ((rule
                       (find (lambda (candidate)
                               (equal? (cadddr node)
@@ -197,87 +198,89 @@
                      (head (and rule (stratified-rule-name rule)))
                      (body (and rule (stratified-rule-body rule)))
                      (witnesses (list-ref node 4)))
-                (and rule (eq? (cadr node) head)
-                     (list? witnesses) (= (length witnesses) (length body))
-                     (let loop ((clauses body) (evidence witnesses)
-                                (bindings []))
-                       (if (null? clauses)
-                         (and (null? evidence)
-                              (equal? (caddr node)
-                                      ((stratified-rule-head rule) bindings)))
-                         (let ((clause (car clauses))
-                               (witness (car evidence)))
-                           (case (stratified-clause-kind clause)
-                             ((where compute)
-                              (and (equal? witness '(fixed))
-                                   (step!)
-                                   (let (next ((stratified-clause-apply clause) bindings))
-                                     (and next
-                                          (loop (cdr clauses)
-                                                (cdr evidence) next)))))
-                             ((not)
-                              (and (equal? witness '(not))
-                                   (strict-lower? head
-                                                  (stratified-clause-relation clause))
-                                   (no-match? clause bindings)
-                                   (loop (cdr clauses) (cdr evidence)
-                                         bindings)))
-                             ((reduce)
-                              (let (next
-                                    (reduction-bindings
-                                     clause witness bindings index
-                                     head))
-                                (and next
-                                     (loop (cdr clauses) (cdr evidence)
-                                           next))))
-                             (else
-                              (and (list? witness)
-                                   (= (length witness) 2)
-                                   (eq? (car witness) 'atom)
-                                   (let (input
-                                         (node-ref (cadr witness) index
-                                                   (stratified-clause-relation clause)))
-                                     (and (step!) input
-                                          (let (next
-                                                ((stratified-clause-apply clause)
-                                                 (caddr input) bindings))
-                                            (and next
-                                                 (loop (cdr clauses)
-                                                       (cdr evidence)
-                                                       next))))))))))))))
-            (def (node-valid? node index)
-              (and (step!)
-                   (list? node) (= (length node) 5)
-                   (memq (car node) '(source candidate rule))
-                   (symbol? (cadr node))
-                   (let (declaration (assq (cadr node) schema))
-                     (and declaration
-                          (closure-index-member? model (cadr node) (caddr node))
-                          (ground-symbols? (caddr node))))
-                   (list? (list-ref node 4))
-                   (case (car node)
-                     ((source)
-                      (and (null? (list-ref node 4))
-                           (let (source (closure-index-source model (cadr node)))
-                             (and source
-                                  (exact-integer? (cadddr node))
-                                  (<= 1 (cadddr node))
-                                  (<= (cadddr node) (vector-length source))
+                (if (and rule (eq? (cadr node) head)
+                         (list? witnesses) (= (length witnesses) (length body))
+                         (let loop ((clauses body) (evidence witnesses)
+                                    (bindings []))
+                           (if (null? clauses)
+                             (and (null? evidence)
                                   (equal? (caddr node)
-                                          (vector-ref source
-                                                    (- (cadddr node) 1)))))))
-                     ((candidate)
-                      (and (null? (list-ref node 4))
-                           (find (lambda (fact)
-                                   (and (equal? (cadddr node)
-                                                (vector-ref fact 2))
-                                        (eq? (cadr node)
-                                             (vector-ref fact 0))
-                                        (equal? (caddr node)
-                                                (vector-ref fact 1))))
-                                 (reasoning-candidate-facts spec))))
-                     ((rule) (rule-node-valid? node index))
-                     (else #f))))
+                                          ((stratified-rule-head rule) bindings)))
+                             (let ((clause (car clauses))
+                                   (witness (car evidence)))
+                               (case (stratified-clause-kind clause)
+                                 ((where compute)
+                                  (and (equal? witness '(fixed))
+                                       (step!)
+                                       (let (next ((stratified-clause-apply clause) bindings))
+                                         (and next
+                                              (loop (cdr clauses)
+                                                    (cdr evidence) next)))))
+                                 ((not)
+                                  (and (equal? witness '(not))
+                                       (strict-lower? head
+                                                      (stratified-clause-relation clause))
+                                       (no-match? clause bindings)
+                                       (loop (cdr clauses) (cdr evidence)
+                                             bindings)))
+                                 ((reduce)
+                                  (let (next
+                                        (reduction-bindings
+                                         clause witness bindings index
+                                         head))
+                                    (and next
+                                         (loop (cdr clauses) (cdr evidence)
+                                               next))))
+                                 (else
+                                  (and (list? witness)
+                                       (= (length witness) 2)
+                                       (eq? (car witness) 'atom)
+                                       (let (input
+                                             (node-ref (cadr witness) index
+                                                       (stratified-clause-relation clause)))
+                                         (and (step!) input
+                                              (let (next
+                                                    ((stratified-clause-apply clause)
+                                                     (caddr input) bindings))
+                                                (and next
+                                                     (loop (cdr clauses)
+                                                           (cdr evidence)
+                                                           next))))))))))))
+                  #t #f)))
+            (def (node-valid? node (index : :fixnum)) => :boolean
+              (if (and (step!)
+                       (list? node) (= (length node) 5)
+                       (memq (car node) '(source candidate rule))
+                       (symbol? (cadr node))
+                       (let (declaration (assq (cadr node) schema))
+                         (and declaration
+                              (closure-index-member? model (cadr node) (caddr node))
+                              (ground-symbols? (caddr node))))
+                       (list? (list-ref node 4))
+                       (case (car node)
+                         ((source)
+                          (and (null? (list-ref node 4))
+                               (let (source (closure-index-source model (cadr node)))
+                                 (and source
+                                      (exact-integer? (cadddr node))
+                                      (<= 1 (cadddr node))
+                                      (<= (cadddr node) (vector-length source))
+                                      (equal? (caddr node)
+                                              (vector-ref source
+                                                        (- (cadddr node) 1)))))))
+                         ((candidate)
+                          (and (null? (list-ref node 4))
+                               (find (lambda (fact)
+                                       (and (equal? (cadddr node)
+                                                    (vector-ref fact 2))
+                                            (eq? (cadr node)
+                                                 (vector-ref fact 0))
+                                            (equal? (caddr node)
+                                                    (vector-ref fact 1))))
+                                     (reasoning-candidate-facts spec))))
+                         ((rule) (rule-node-valid? node index))
+                         (else #f)))
+                #t #f))
             (if (not levels)
               'invalid
               (let (valid-nodes?

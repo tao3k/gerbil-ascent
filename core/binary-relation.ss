@@ -37,8 +37,6 @@
 (defstruct indexed-path-distances (pairs distance) final: #t)
 
 ;; indexed-relation-view?
-;; : (forall (a) (-> a Boolean))
-;; : (-> UntrustedRelationView Boolean)
 ;; | doc m%
 ;;     Recognize the provenance marker of this module's private prepared views.
 ;;     Custom source/neighbor visitor packets cannot authorize shared analysis.
@@ -50,12 +48,12 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (indexed-relation-view? view)
-  (and (vector? view) (= (vector-length view) 4)
-       (eq? (vector-ref view 3) indexed-path-view-tag)))
+(def (indexed-relation-view? view) => :boolean
+  (if (and (vector? view) (= (vector-length view) 4)
+           (eq? (vector-ref view 3) indexed-path-view-tag))
+    #t #f))
 
-;; : (-> DenseTargets DenseBase (-> UInt Void) Void)
-(def (visit-source-row targets base consume)
+(def (visit-source-row (targets :- :list) (base :- :fixnum) (consume :- :procedure))
   (unless (null? targets)
     (visit-source-row (cdr targets) base consume)
     (consume (fx+ base (car targets)))))
@@ -64,36 +62,33 @@
 ;;; words are retained for publication: sorting those word indices and walking
 ;;; their set bits yields canonical rows without sorting or copying every pair.
 ;;; The bounded words fit fixnums on both 32-bit and 64-bit Gambit runtimes.
-;; : (-> Radix DensePairBitmap)
-(def (pair-bitmap radix)
+(def (pair-bitmap (radix : :fixnum)) => :vector
   (let (limit (* radix radix))
     (vector (make-u16vector (quotient (+ limit 15) 16) 0) [] limit)))
 
-;; : (-> DensePairBitmap UInt Boolean)
-(def (pair-bitmap-contains? bitmap pair)
+(def (pair-bitmap-contains? (bitmap :- :vector) (pair :- :fixnum)) => :boolean
   (let ((word (fxarithmetic-shift-right pair 4))
         (mask (fxarithmetic-shift-left 1 (fxand pair 15))))
-    (not (fxzero? (fxand (u16vector-ref (vector-ref bitmap 0) word) mask)))))
+    (if (fxzero? (fxand (u16vector-ref (vector-ref bitmap 0) word) mask)) #f #t)))
 
-;; : (-> DensePairBitmap UInt Boolean)
-(def (pair-bitmap-admit! bitmap pair)
+(def (pair-bitmap-admit! (bitmap :- :vector) pair) => :boolean
   ;; Keep padding in the final word outside the declared finite relation.
   (unless (and (fixnum? pair) (fx<= 0 pair) (fx< pair (vector-ref bitmap 2)))
     (error "Ascent table pair exceeds the declared radix" pair))
-  (let* ((words (vector-ref bitmap 0))
-         (word (fxarithmetic-shift-right pair 4))
-         (mask (fxarithmetic-shift-left 1 (fxand pair 15)))
-         (previous (u16vector-ref words word)))
-    (if (fxzero? (fxand previous mask))
-      (begin
-        (when (fxzero? previous)
-          (vector-set! bitmap 1 (cons word (vector-ref bitmap 1))))
-        (u16vector-set! words word (fxior previous mask))
-        #t)
-      #f)))
+  (using (pair :- :fixnum)
+    (let* ((words (vector-ref bitmap 0))
+           (word (fxarithmetic-shift-right pair 4))
+           (mask (fxarithmetic-shift-left 1 (fxand pair 15)))
+           (previous (u16vector-ref words word)))
+      (if (fxzero? (fxand previous mask))
+        (begin
+          (when (fxzero? previous)
+            (vector-set! bitmap 1 (cons word (vector-ref bitmap 1))))
+          (u16vector-set! words word (fxior previous mask))
+          #t)
+        #f))))
 
-;; : (-> DensePairBitmap EncodedRows)
-(def (pair-bitmap-rows bitmap)
+(def (pair-bitmap-rows (bitmap :- :vector))
   (let ((words (vector-ref bitmap 0)) (rows []))
     (for-each
      (lambda (word)
@@ -121,32 +116,31 @@
 (def (relation-view pairs radix)
   (unless (and (exact-integer? radix) (> radix 1))
     (error "Ascent table radix must be an integer greater than one" radix))
-  (if (> radix 512)
-    (sparse-relation-view pairs radix)
-    (let (index (make-vector radix []))
-      (.call UIntTrieSet .foldl
-        (lambda (pair _)
-          (let ((source (quotient pair radix)) (target (modulo pair radix)))
-            (when (>= source radix)
-              (error "Ascent table pair exceeds the declared radix" pair))
-            (vector-set! index source (cons target (vector-ref index source)))))
-        (void) pairs)
-      ;; Ordered trie admission reverses each target list. Source traversal
-      ;; restores encoded key order; direct neighbor visitation keeps its order.
-      ;; Radix <= 512 proves source, target and encoded base fit fixnums.
-      (vector
-        (lambda (consume)
-          (let visit ((source 0))
-            (when (fx< source radix)
-              (visit-source-row (vector-ref index source) (fx* source radix) consume)
-              (visit (fx+ source 1)))))
-        (lambda (source) (vector-ref index source))
-        (lambda (source consume) (for-each consume (vector-ref index source)))
-        indexed-path-view-tag))))
+  (using (radix :- :integer)
+    (if (> radix 512)
+      (sparse-relation-view pairs radix)
+      (let (index (make-vector radix []))
+        (.call UIntTrieSet .foldl
+          (lambda (pair _)
+            (let ((source (quotient pair radix)) (target (modulo pair radix)))
+              (when (>= source radix)
+                (error "Ascent table pair exceeds the declared radix" pair))
+              (vector-set! index source (cons target (vector-ref index source)))))
+          (void) pairs)
+        ;; Ordered trie admission reverses each target list. Source traversal
+        ;; restores encoded key order; direct neighbor visitation keeps its order.
+        ;; Radix <= 512 proves source, target and encoded base fit fixnums.
+        (vector
+          (lambda (consume)
+            (let visit ((source 0))
+              (when (fx< source radix)
+                (visit-source-row (vector-ref index source) (fx* source radix) consume)
+                (visit (fx+ source 1)))))
+          (lambda (source) (vector-ref index source))
+          (lambda (source consume) (for-each consume (vector-ref index source)))
+          indexed-path-view-tag)))))
 
 ;; sparse-relation-view
-;; : (forall (a) (-> a Radix IndexedSource))
-;; : (-> UIntTrieSet Radix IndexedSource)
 ;; | doc m%
 ;;     Own adjacency only for admitted source identities. Exact radix and pair
 ;;     arithmetic stay external; source traversal uses the ordered native trie.
@@ -159,7 +153,7 @@
 ;;     ;; => a private view of edges 1->2 and 2->3
 ;;     ```
 ;;   %
-(def (sparse-relation-view pairs radix)
+(def (sparse-relation-view pairs (radix : :integer)) => :vector
   (let (index (make-hash-table))
     (.call UIntTrieSet .foldl
       (lambda (pair _)
@@ -176,33 +170,28 @@
       (lambda (source consume) (for-each consume (targets source)))
       indexed-path-view-tag)))
 
-;; : (-> UIntTrieSet SourceVisitor)
-(def (relation-source-visitor pairs)
+(def (relation-source-visitor pairs) => :procedure
   (lambda (consume)
     (.call UIntTrieSet .foldl (lambda (pair _) (consume pair)) (void) pairs)))
 
-;; : (-> [UInt] UInt (-> UInt Void) Void)
-(def (project-targets! targets base add-pair!)
+(def (project-targets! (targets :- :list) (base :- :integer) (add-pair! :- :procedure))
   (unless (null? targets)
     (add-pair! (+ base (car targets)))
     (project-targets! (cdr targets) base add-pair!)))
 
-;; : (-> [UInt] UInt [UInt] (-> UInt Boolean) [UInt])
-(def (closure-targets targets base next add-pair!)
+(def (closure-targets (targets :- :list) (base :- :integer) (next :- :list) (add-pair! :- :procedure))
   (if (null? targets) next
     (let (pair (+ base (car targets)))
       (closure-targets (cdr targets) base
                       (if (add-pair! pair) (cons pair next) next) add-pair!))))
 
-;; : (-> [UInt] UInt Nat [UInt] (-> UInt Nat Boolean) [UInt])
-(def (distance-targets targets base depth next improve!)
+(def (distance-targets (targets :- :list) (base :- :integer) (depth :- :integer) (next :- :list) (improve! :- :procedure))
   (if (null? targets) next
     (let (pair (+ base (car targets)))
       (distance-targets (cdr targets) base depth
                        (if (improve! pair depth) (cons pair next) next) improve!))))
 
-;; : (-> [UInt] UInt DistanceRow Nat [UInt] (-> UInt Void) [UInt])
-(def (distance-row-targets targets base row depth next discover!)
+(def (distance-row-targets (targets :- :list) (base :- :integer) (row :- :vector) (depth :- :integer) (next :- :list) (discover! :- :procedure))
   (if (null? targets) next
     (let* ((target (car targets)) (previous (vector-ref row target)))
       (if (and previous (<= previous depth))
@@ -212,9 +201,7 @@
           (vector-set! row target depth)
           (distance-row-targets (cdr targets) base row depth (cons pair next) discover!))))))
 
-;; : (forall (a) (-> SourceVisitor (-> UInt (-> UInt Void) a) UInt Boolean (Maybe NeighborRows) PairProjection))
-;; : (-> SourceVisitor NeighborVisitor Radix Boolean (Maybe NeighborRows) PairProjection)
-(def (relation-projection visit-source neighbors-of radix include-source? native-neighbors)
+(def (relation-projection (visit-source : :procedure) (neighbors-of : :procedure) (radix : :integer) (include-source? : :boolean) native-neighbors)
   (let* ((dense? (<= radix 512))
          (bits (and dense? (pair-bitmap radix)))
          (sparse (and (not dense?) (make-hash-table)))
@@ -243,15 +230,12 @@
                     (hash-get sparse pair)))))
         (pairs (if dense? (pair-bitmap-rows bits) (list-sort < unique))))))
 
-;; : (forall (a) (-> SourceVisitor (-> UInt (-> UInt Void) a) UInt Boolean (Maybe NeighborRows) EncodedRows))
-;; : (-> SourceVisitor NeighborVisitor Radix Boolean (Maybe NeighborRows) EncodedRows)
-(def (relation-compose visit-source neighbors-of radix include-source? native-neighbors)
+(def (relation-compose (visit-source : :procedure) (neighbors-of : :procedure) (radix : :integer) (include-source? : :boolean) native-neighbors)
   (.ref (relation-projection visit-source neighbors-of radix include-source? native-neighbors) 'pairs))
 
 ;;; Compose one frontier and retain only pairs absent from the accumulated
 ;;; relation. The caller owns repetition, bounds, and completion.
-;; : (-> SourceVisitor UIntTrieSet NeighborVisitor Radix (Maybe NeighborRows) DeltaProjection)
-(def (relation-delta-step visit-frontier accumulated neighbors-of radix native-neighbors)
+(def (relation-delta-step (visit-frontier : :procedure) accumulated (neighbors-of : :procedure) (radix : :integer) native-neighbors)
   (let* ((candidates
           (gerbil-ascent-ordered-pair-set
            (relation-compose visit-frontier neighbors-of radix #f native-neighbors)))
@@ -266,9 +250,7 @@
 ;;; The finite-domain transitive closure for this binary relation, using the
 ;;; library's until combinator and set operations. This is a specific rule
 ;;; evaluation, not a second generic prototype fixed-point implementation.
-;; : (forall (a) (-> SourceVisitor (-> UInt (-> UInt Void) a) UInt (Maybe Nat) (Maybe NeighborRows) PairProjection))
-;; : (-> SourceVisitor NeighborVisitor Radix (Maybe Nat) (Maybe NeighborRows) PairProjection)
-(def (relation-closure visit-source neighbors-of radix max-pairs native-neighbors)
+(def (relation-closure (visit-source : :procedure) (neighbors-of : :procedure) (radix : :integer) max-pairs native-neighbors)
   (when (and max-pairs
              (not (and (exact-integer? max-pairs) (>= max-pairs 0))))
     (error "invalid ASCENT closure pair budget" max-pairs))
@@ -278,7 +260,7 @@
          (frontier [])
          (all [])
          (count 0))
-    (def (add-pair! pair)
+    (def (add-pair! pair) => :boolean
       (if dense?
         (if (pair-bitmap-admit! bits pair)
           (begin
@@ -334,9 +316,7 @@
 ;;; The selected unit-weight Ascent path lattice: Dual<usize> joins competing
 ;;; paths by minimum distance. The frontier contains only newly discovered or
 ;;; improved pairs, and private storage is published through read-only slots.
-;; : (forall (a) (-> SourceVisitor (-> UInt (-> UInt Void) a) UInt (Maybe NeighborRows) DistanceProjection))
-;; : (-> SourceVisitor NeighborVisitor Radix (Maybe NeighborRows) DistanceProjection)
-(def (relation-shortest-distance-projection visit-source neighbors-of radix native-neighbors)
+(def (relation-shortest-distance-projection (visit-source : :procedure) (neighbors-of : :procedure) (radix : :integer) native-neighbors)
   (let* ((dense? (<= radix 512))
          ;; Allocate a distance row only after this origin reaches a pair.
          ;; Boxed depths preserve the general callback path without introducing
@@ -350,12 +330,12 @@
          (sparse (and (not dense?) (make-hash-table)))
          (frontier [])
          (discovered []))
-    (def (lookup-distance pair)
+    (def (lookup-distance (pair :- :integer))
       (if dense?
         (let (row (vector-ref distances (quotient pair radix)))
           (and row (vector-ref row (modulo pair radix))))
         (hash-get sparse pair)))
-    (def (discover! pair)
+    (def (discover! (pair :- :integer))
       (if bits
         (pair-bitmap-admit! bits pair)
         (begin
@@ -365,7 +345,7 @@
             (set! bits (pair-bitmap radix))
             (for-each (lambda (known) (pair-bitmap-admit! bits known)) discovered)
             (set! discovered [])))))
-    (def (improve! pair depth)
+    (def (improve! (pair :- :integer) (depth :- :integer)) => :boolean
       (let* ((from (and dense? (quotient pair radix)))
              (to (and dense? (modulo pair radix)))
              (row (and dense? (vector-ref distances from)))
@@ -415,8 +395,6 @@
                 (lookup-distance pair)))))))
 
 ;; indexed-sparse-distance-analysis
-;; : (forall (p) (-> (IndexedSource p) Radix (NativePathDistances p)))
-;; : (-> NativeRelationView Radix NativePathDistances)
 ;; | doc m%
 ;;     Prepare occupied node offsets and traverse one private vector frontier per
 ;;     source. External pair identities stay exact; nonempty cycles keep their
@@ -429,11 +407,13 @@
 ;;     ;; => a private record of complete pairs and an exact distance query
 ;;     ```
 ;;   %
-(def (indexed-sparse-distance-analysis view radix)
+(def (indexed-sparse-distance-analysis view radix) => indexed-path-distances
   (unless (and (indexed-relation-view? view) (exact-integer? radix) (> radix 512))
     (error "Ascent sparse path analysis requires a canonical sparse view"))
-  (with (#(visit-source targets _ _) view)
-    (let (offsets (make-hash-table))
+  (using ((view :- :vector) (radix :- :integer))
+    (let ((visit-source (vector-ref view 0))
+          (targets (vector-ref view 1))
+          (offsets (make-hash-table)))
       (visit-source (lambda (pair)
         (hash-put! offsets (quotient pair radix) #t)
         (hash-put! offsets (modulo pair radix) #t)))
@@ -458,14 +438,14 @@
                 ;; This invocation alone owns visitation. Source stamps reuse
                 ;; one physical vector; discovery/expansion closures are bound
                 ;; once per origin rather than allocated at every path probe.
-                (def (discover! target)
+                (def (discover! (target :- :fixnum))
                   (unless (= (vector-ref visited target) stamp)
                     (vector-set! visited target stamp)
                     (let (pair (+ base (vector-ref nodes target)))
                       (hash-put! distances pair depth)
                       (set! ordered (cons pair ordered)))
                     (set! next (cons target next))))
-                (def (expand! middle)
+                (def (expand! (middle :- :fixnum))
                   (for-each discover! (vector-ref adjacency middle)))
                 (for-each discover! seed)
                 (let visit ((frontier next))
@@ -483,7 +463,6 @@
 ;;; The general pair frontier remains authoritative for callbacks and sparse
 ;;; graphs. Selection and analysis are both owned by the demanded expression.
 ;; build-indexed-path-layout
-;;   : (-> IndexedSource NeighborVisitor Radix (Maybe PathRows))
 ;;   | doc m%
 ;;       Build private bit rows only for dense canonical views with radix 32 through 128. A replaced neighbor callback or insufficient density returns false, preserving the general visitor path.
 ;;
@@ -494,7 +473,7 @@
 ;;       ;; => #f when the callback differs from the view's canonical visitor
 ;;       ```
 ;;     %
-(def (build-indexed-path-layout view neighbors radix)
+(def (build-indexed-path-layout (view : :vector) neighbors (radix : :integer))
   (and (<= 32 radix 128)
        (= (vector-length view) 4)
        (eq? (vector-ref view 3) indexed-path-view-tag)
@@ -520,32 +499,32 @@
 (def (indexed-small-closure view neighbors radix)
   (and (fixnum? radix) (fx<= 2 radix) (fx<= radix 32)
        (indexed-relation-view? view) (eq? neighbors (vector-ref view 2))
-       (let ((rows (make-vector radix 0))
-             (targets (vector-ref view 1)))
-         (let initialize ((origin 0))
-           (when (fx< origin radix)
-             (let add-targets ((rest (targets origin)) (mask 0))
-               (if (null? rest)
-                 (vector-set! rows origin mask)
-                 (add-targets (cdr rest)
-                   (bitwise-ior mask (arithmetic-shift 1 (car rest))))))
-             (initialize (fx+ origin 1))))
-         (let pivots ((pivot 0))
-           (when (fx< pivot radix)
-             (let (suffix (vector-ref rows pivot))
-               (unless (zero? suffix)
-                 (let (pivot-bit (arithmetic-shift 1 pivot))
-                   (let origins ((origin 0))
-                     (when (fx< origin radix)
-                       (let (prefix (vector-ref rows origin))
-                         (unless (zero? (bitwise-and pivot-bit prefix))
-                           (vector-set! rows origin (bitwise-ior prefix suffix))))
-                       (origins (fx+ origin 1)))))))
-             (pivots (fx+ pivot 1))))
-         (path-projection rows radix))))
+       (using ((view :- :vector) (radix :- :fixnum))
+         (let ((rows (make-vector radix 0))
+               (targets (vector-ref view 1)))
+           (let initialize ((origin 0))
+             (when (fx< origin radix)
+               (let add-targets ((rest (targets origin)) (mask 0))
+                 (if (null? rest)
+                   (vector-set! rows origin mask)
+                   (add-targets (cdr rest)
+                     (bitwise-ior mask (arithmetic-shift 1 (car rest))))))
+               (initialize (fx+ origin 1))))
+           (let pivots ((pivot 0))
+             (when (fx< pivot radix)
+               (let (suffix (vector-ref rows pivot))
+                 (unless (zero? suffix)
+                   (let (pivot-bit (arithmetic-shift 1 pivot))
+                     (let origins ((origin 0))
+                       (when (fx< origin radix)
+                         (let (prefix (vector-ref rows origin))
+                           (unless (zero? (bitwise-and pivot-bit prefix))
+                             (vector-set! rows origin (bitwise-ior prefix suffix))))
+                         (origins (fx+ origin 1)))))))
+               (pivots (fx+ pivot 1))))
+           (path-projection rows radix)))))
 
-;; : (-> UIntMask PathRows UIntMask UIntMask)
-(def (path-expand mask adjacency full)
+(def (path-expand (mask :- :integer) (adjacency :- :vector) (full :- :integer))
   (let (expanded 0)
     (let chunks ((remaining mask) (offset 0))
       (unless (or (zero? remaining) (= expanded full))
@@ -557,8 +536,7 @@
         (chunks (arithmetic-shift remaining -16) (fx+ offset 16))))
     expanded))
 
-;; : (-> UIntMask DistanceRow Nat Void)
-(def (path-label! mask distances depth)
+(def (path-label! (mask :- :integer) (distances :- :vector) (depth :- :integer))
   (let chunks ((remaining mask) (offset 0))
     (unless (zero? remaining)
       (let bits ((word (bitwise-and remaining 65535)))
@@ -569,7 +547,6 @@
       (chunks (arithmetic-shift remaining -16) (fx+ offset 16)))))
 
 ;; compute-indexed-path-analysis
-;;   : (-> PathRows (Maybe UInt) Boolean PathAnalysis)
 ;;   | doc m%
 ;;       Compute positive closure and optional shortest distances into fresh private rows. Count source and derived pairs against the optional budget; failure leaves the input adjacency unchanged.
 ;;
@@ -580,13 +557,13 @@
 ;;       ;; => #(#(6 4 0) #f), encoding 0->1, 0->2 and 1->2
 ;;       ```
 ;;     %
-(def (compute-indexed-path-analysis adjacency max-pairs distances?)
+(def (compute-indexed-path-analysis (adjacency : :vector) max-pairs (distances? : :boolean)) => :vector
   (when (and max-pairs (not (and (exact-integer? max-pairs) (>= max-pairs 0))))
     (error "invalid ASCENT closure pair budget" max-pairs))
   (let* ((radix (vector-length adjacency)) (full (- (arithmetic-shift 1 radix) 1))
          (rows (make-vector radix 0))
          (distances (and distances? (make-vector radix #f))) (count 0))
-    (def (admit! mask)
+    (def (admit! (mask :- :integer))
       (set! count (+ count (bit-count mask)))
       (when (and max-pairs (> count max-pairs))
         (error "ASCENT derived pair budget exceeded" max-pairs)))
@@ -612,8 +589,7 @@
           (sources (+ from 1)))))
     (vector rows distances)))
 
-;; : (-> PathRows Radix EncodedRows)
-(def (path-pairs rows radix)
+(def (path-pairs (rows :- :vector) (radix :- :integer))
   (let (pairs [])
     (let sources ((from (- radix 1)))
       (when (>= from 0)
@@ -629,15 +605,13 @@
         (sources (- from 1))))
     pairs))
 
-;; : (-> PathRows Radix PairProjection)
-(def (path-projection rows radix)
+(def (path-projection (rows : :vector) (radix : :integer))
   (.o (pairs (path-pairs rows radix))
       (contains? (lambda (pair)
                    (and (exact-integer? pair) (<= 0 pair) (< pair (* radix radix))
                         (bit-set? (modulo pair radix) (vector-ref rows (quotient pair radix))))))))
 
-;; : (-> PathAnalysis Radix DistanceProjection)
-(def (path-distance-projection analysis radix)
+(def (path-distance-projection (analysis : :vector) (radix : :integer))
   (let (distances (vector-ref analysis 1))
     ;; Publish separately from closure: mutable public lists must not alias.
     (.o (pairs (path-pairs (vector-ref analysis 0) radix))

@@ -18,7 +18,7 @@
                  reasoning-verify-finite-receipt
                  reasoning-verify-stratified-receipt))
 
-(export temporal-interval temporal-window-verdict temporal-lens temporal-source temporal-solve temporal-fork temporal-scope
+(export temporal-binding temporal-interval temporal-window-verdict temporal-lens temporal-source temporal-solve temporal-fork temporal-scope
         temporal-lens? temporal-source? temporal-answer?
         temporal-projection temporal-status temporal-rows temporal-frontier
         temporal-receipt temporal-evidence-verdicts temporal-verify temporal-compare)
@@ -26,9 +26,7 @@
 ;;; Binding boundary: native evidence includes the full temporal coordinates,
 ;;; even when a changed window/cut/scope yields the same projected graph.
 ;;; This is local content integrity, never source authentication.
-;; : (forall (scope) (-> Datum Datum Symbol scope String))
-;; : (-> LensData SourceData Root Scope SnapshotIdentity)
-(def (snapshot-identity lens source root scope)
+(def (snapshot-identity (lens : :list) (source : :list) (root : :symbol) scope)
   (hex-encode (sha256 (string->utf8
                        (call-with-output-string ""
                          (lambda (port)
@@ -46,8 +44,7 @@
 ;;; One invocation owns detached coordinates, cut admission and its binding.
 ;;; Verification rebuilds this boundary; it never borrows an answer's snapshot.
 (defstruct temporal-binding (lens source root scope cut snapshot) final: #t)
-;; : (forall (scope) (-> TemporalLens TemporalSource Symbol scope TemporalBinding))
-(def (prepare-binding lens source root scope)
+(def (prepare-binding lens source root scope) => temporal-binding
   (unless (and (temporal-lens? lens) (temporal-source? source) (id? root))
     (error "invalid temporal solve input"))
   (let* ((l (temporal-projection lens)) (s (temporal-projection source))
@@ -58,29 +55,27 @@
                           (list 'root 1 (list (list root)))))))
     (make-temporal-binding l s root scope cut snapshot)))
 
-;; : (-> (Maybe ReasoningReceipt) ReasoningSnapshot Boolean)
-(def (complete-receipt? receipt snapshot)
-  (and receipt (eq? (reasoning-receipt-status receipt) 'complete)
-       (eq? (reasoning-verify-finite-receipt receipt snapshot reach-candidate 100000) 'valid)
-       ;; Native output limits include source rows as well as derived rows.
-       ;; Read the supplied closure only after independent replay admitted it.
-       (<= (apply + (map (lambda (entry) (length (caddr entry)))
-                        (finite-evidence-closure
-                         (reasoning-stratified-evidence-finite
-                          (reasoning-receipt-stratified receipt))))) reach-output-limit)
-       (or (null? (reasoning-receipt-rows receipt))
-           (eq? (reasoning-verify-stratified-receipt receipt snapshot reach-candidate 100000) 'valid))))
+(def (complete-receipt? receipt snapshot) => :boolean
+  (if (and receipt (eq? (reasoning-receipt-status receipt) 'complete)
+           (eq? (reasoning-verify-finite-receipt receipt snapshot reach-candidate 100000) 'valid)
+           ;; Native output limits include source rows as well as derived rows.
+           ;; Read the supplied closure only after independent replay admitted it.
+           (<= (apply + (map (lambda (entry) (length (caddr entry)))
+                            (finite-evidence-closure
+                             (reasoning-stratified-evidence-finite
+                              (reasoning-receipt-stratified receipt))))) reach-output-limit)
+           (or (null? (reasoning-receipt-rows receipt))
+               (eq? (reasoning-verify-stratified-receipt receipt snapshot reach-candidate 100000) 'valid)))
+    #t #f))
 
-;; : (-> TemporalBinding Symbol [Row] AnswerData)
-(def (answer-projection binding status rows)
+(def (answer-projection (binding : temporal-binding) (status : :symbol) (rows : :list))
   (using (binding :- temporal-binding)
     (let (rejection (temporal-cut-projection-rejection binding.cut))
       (list status binding.lens binding.source binding.root rows
             (if rejection (list (list rejection))
               (temporal-cut-projection-frontier binding.cut)) binding.scope))))
 
-;; : (-> ReasoningReceipt Symbol [Row])
-(def (receipt-root-rows receipt root)
+(def (receipt-root-rows receipt (root : :symbol))
   (list-sort row<? (filter (lambda (row) (eq? (car row) root))
                           (reasoning-receipt-rows receipt))))
 
@@ -166,9 +161,7 @@
       '(not-produced not-produced))))
 
 ;;; Bind all lens/source/root coordinates, including equal-answer generations.
-;; : (-> TemporalLens TemporalSource Symbol TemporalAnswer Symbol)
-;; : (-> Lens Source Root Answer Verdict)
-(def (temporal-verify lens source root answer)
+(def (temporal-verify lens source root answer) => :symbol
   (unless (and (temporal-lens? lens) (temporal-source? source)
                (temporal-answer? answer)) (error "invalid temporal verification input"))
   (using (binding (prepare-binding lens source root (temporal-scope answer)) :- temporal-binding)
@@ -183,13 +176,12 @@
 
 ;;; Evidence boundary: composed operations recheck actual receipts before
 ;;; consuming complete projections, including objects extended by the caller.
-;; : (-> TemporalAnswer Boolean)
-;; : (-> Answer LocallyVerified)
-(def (verified-answer? answer)
+(def (verified-answer? answer) => :boolean
   (let (data (temporal-projection answer))
-    (eq? (temporal-verify (apply temporal-lens (cadr data))
-                          (apply temporal-source (caddr data))
-                          (list-ref data 3) answer) 'valid)))
+    (if (eq? (temporal-verify (apply temporal-lens (cadr data))
+                              (apply temporal-source (caddr data))
+                              (list-ref data 3) answer) 'valid)
+      #t #f)))
 
 ;;; A tuple delta is not a domain causal effect. Cut membership may change
 ;;; across generations, but clock/window/as-of/horizon/closure policy may not.

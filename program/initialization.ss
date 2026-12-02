@@ -19,7 +19,7 @@
                  gerbil-ascent-storage-view-extension! gerbil-ascent-storage-freeze-view
                  gerbil-ascent-canonical-uf-storage-provider? gerbil-ascent-storage-initialize-uf!)
         (only-in :gerbil-ascent/table/provider gerbil-ascent-canonical-hash-index-provider?))
-(export make-initial-source-state gerbil-ascent-initialize-sources! source-admission-loop)
+(export initial-source-state make-initial-source-state gerbil-ascent-initialize-sources! source-admission-loop)
 
 ;;; Callback traversal must read the next list node after materialization.
 ;;; A pure Set can use the native fold's functional occurrence count instead.
@@ -74,8 +74,6 @@
   (all delta all-size delta-size storage-states seen lattice-rows) final: #t)
 
 ;; gerbil-ascent-initialize-sources!
-;; : (forall (r s b q c a) (-> [r] s b Natural Natural (Optional q) (Optional c) (Optional a) (Values Natural Natural)))
-;; : (-> [Relation] Schema InitialSourceState Natural Natural (Optional StorageReadiness) (Optional SourceCut) (Optional Analysis) (Values Natural Natural))
 ;; | doc m%
 ;;     Admit source rows in declaration order into fresh engine-owned buffers.
 ;;     Preserve field checks, input/output limits, final lattice update order
@@ -90,8 +88,9 @@
 ;;     ;; => two values: admitted input and materialized source counts
 ;;     ```
 ;;   %
-(def (gerbil-ascent-initialize-sources! relations schema buffers input-limit output-limit
-                                      (readiness #f) (sources #f) (analysis #f))
+(def (gerbil-ascent-initialize-sources! (relations : :list) (schema : :vector) buffers
+                                        (input-limit : :real) (output-limit : :real)
+                                        (readiness #f) (sources #f) (analysis #f))
   (using (buffers :- initial-source-state)
    (let ((names (vector-ref schema 1)) (arity (vector-ref schema 2))
         (field-checkers (vector-ref schema 3))

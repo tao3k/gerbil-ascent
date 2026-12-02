@@ -5,7 +5,7 @@
 ;;; Resource boundaries for externally supplied certificate lists. Schema,
 ;;; groundness and proof semantics belong to each verifier. The rule-instance
 ;;; budget does not replace these independent material-size limits.
-(export +max-certificate-relations+ +max-certificate-rows+
+(export certificate-material +max-certificate-relations+ +max-certificate-rows+
         +max-certificate-cells+ +max-certificate-row-arity+
         bounded-list-length unique-rows? certificate-for-each-while
         make-certificate-material-budget certificate-material-reserve!)
@@ -17,18 +17,18 @@
 
 ;; Private invocation-owned state; refusal leaves both counters unchanged.
 (defstruct certificate-material (rows cells) final: #t)
-(def (make-certificate-material-budget)
+(def (make-certificate-material-budget) => certificate-material
   (make-certificate-material 0 0))
-;; : (-> MaterialBudget Row Boolean)
-(def (certificate-material-reserve! budget row)
+(def (certificate-material-reserve! (budget : certificate-material) row) => :boolean
   (let (width (bounded-list-length row +max-certificate-row-arity+))
-    (and width
-         (< (certificate-material-rows budget) +max-certificate-rows+)
-         (<= (+ (certificate-material-cells budget) width) +max-certificate-cells+)
-         (begin
-           (certificate-material-rows-set! budget (+ (certificate-material-rows budget) 1))
-           (certificate-material-cells-set! budget (+ (certificate-material-cells budget) width))
-           #t))))
+    (if (and width
+             (< (certificate-material-rows budget) +max-certificate-rows+)
+             (<= (+ (certificate-material-cells budget) width) +max-certificate-cells+)
+             (begin
+               (certificate-material-rows-set! budget (+ (certificate-material-rows budget) 1))
+               (certificate-material-cells-set! budget (+ (certificate-material-cells budget) width))
+               #t))
+      #t #f)))
 
 ;;; Inspect at most the cap's pairs, including for a cyclic input. Checking
 ;;; length after a complete list traversal cannot enforce this boundary.
@@ -48,7 +48,7 @@
 ;;       ;; => #f
 ;;       ```
 ;;     %
-(def (bounded-list-length items maximum)
+(def (bounded-list-length items (maximum : :fixnum))
   (do ((rest items (cdr rest))
        (count 0 (+ count 1)))
       ((or (null? rest) (not (pair? rest)) (>= count maximum))
@@ -70,14 +70,16 @@
 ;;       ;; => #f
 ;;       ```
 ;;     %
-(def (unique-rows? rows)
-  (let (seen (make-hash-table))
-    (andmap
-     (lambda (row)
-       (if (hash-get seen row)
-         #f
-         (begin (hash-put! seen row #t) #t)))
-     rows)))
+(def (unique-rows? rows) => :boolean
+  (using (rows :- :list)
+    (let (seen (make-hash-table))
+      (if (andmap
+           (lambda (row)
+             (if (hash-get seen row)
+               #f
+               (begin (hash-put! seen row #t) #t)))
+           rows)
+        #t #f))))
 
 ;;; Invocation-owned stop state is checked before inspecting each next item.
 ;;; A visitor may exhaust a nested work/material budget. Its return value is
@@ -97,11 +99,12 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (certificate-for-each-while proceed? visit items)
-  (let (continuing? #t)
-    (do ((remaining items (cdr remaining)))
-        ((begin
-           (set! continuing? (if (proceed?) #t #f))
-           (or (not continuing?) (null? remaining)))
-         continuing?)
-      (visit (car remaining)))))
+(def (certificate-for-each-while (proceed? : :procedure) (visit : :procedure) (items : :list)) => :boolean
+  (if (let (continuing? #t)
+        (do ((remaining items (cdr remaining)))
+            ((begin
+               (set! continuing? (if (proceed?) #t #f))
+               (or (not continuing?) (null? remaining)))
+             continuing?)
+          (visit (car remaining))))
+    #t #f))

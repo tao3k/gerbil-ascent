@@ -23,7 +23,7 @@
         (only-in "funs.ss"
                  candidate-same-row-set? candidate-schema-of))
 
-(export candidate-positive-proof candidate-positive-closed-absence
+(export positive-proof proof-node candidate-positive-proof candidate-positive-closed-absence
         candidate-verify-positive-proof
         positive-rule-body? positive-fixed-clause?
         positive-proof? positive-proof-status
@@ -42,42 +42,46 @@
 ;;; published; a queue is extended only between completed grounding rounds.
 ;; : (-> ProofNodes (Maybe Pair) RowIndex ProofRelation)
 (defstruct proof-relation (nodes tail members) final: #t)
-(def (positive-atom? atom)
-  (and (pair? atom) (symbol? (car atom))
-       (not (memq (car atom) '(not where compute reduce)))))
+(def (positive-atom? atom) => :boolean
+  (if (and (pair? atom) (symbol? (car atom))
+           (not (memq (car atom) '(not where compute reduce))))
+    #t #f))
 
-(def (positive-fixed-clause? clause)
-  (and (list? clause) (pair? clause)
-       (case (car clause)
-         ((where)
-          (and (= (length clause) 2)
-               (list? (cadr clause))
-               (pair? (cadr clause))
-               (case (caadr clause)
-                 ((even?) (= (length (cadr clause)) 2))
-                 ((<) (= (length (cadr clause)) 3))
-                 (else #f))))
-         ((compute)
-          (and (= (length clause) 3)
-               (candidate-variable? (cadr clause))
-               (list? (caddr clause))
-               (pair? (caddr clause))
-               (case (caaddr clause)
-                 ((identity) (= (length (caddr clause)) 2))
-                 ((+) (= (length (caddr clause)) 3))
-                 (else #f))))
-         (else #f))))
+(def (positive-fixed-clause? clause) => :boolean
+  (if (and (list? clause) (pair? clause)
+           (case (car clause)
+             ((where)
+              (and (= (length clause) 2)
+                   (list? (cadr clause))
+                   (pair? (cadr clause))
+                   (case (caadr clause)
+                     ((even?) (= (length (cadr clause)) 2))
+                     ((<) (= (length (cadr clause)) 3))
+                     (else #f))))
+             ((compute)
+              (and (= (length clause) 3)
+                   (candidate-variable? (cadr clause))
+                   (list? (caddr clause))
+                   (pair? (caddr clause))
+                   (case (caaddr clause)
+                     ((identity) (= (length (caddr clause)) 2))
+                     ((+) (= (length (caddr clause)) 3))
+                     (else #f))))
+             (else #f)))
+    #t #f))
 
-(def (positive-rule-body? rule)
-  (andmap (lambda (clause)
-            (or (positive-atom? clause)
-                (positive-fixed-clause? clause)))
-          (vector-ref rule 1)))
+(def (positive-rule-body? rule) => :boolean
+  (if (andmap (lambda (clause)
+                (or (positive-atom? clause)
+                    (positive-fixed-clause? clause)))
+              (vector-ref rule 1))
+    #t #f))
 
-(def (positive-rules? spec)
-  (andmap
-   positive-rule-body?
-   (reasoning-candidate-rules spec)))
+(def (positive-rules? spec) => :boolean
+  (if (andmap
+       positive-rule-body?
+       (reasoning-candidate-rules spec))
+    #t #f))
 
 ;;; max-steps bounds body-row probes and fixed-clause evaluations,
 ;;; including unsuccessful unifications and filters.
@@ -107,7 +111,7 @@
   (unless (and (exact-integer? max-steps) (> max-steps 0))
     (error "invalid positive proof work budget" max-steps))
   (let ((query (vector-ref (reasoning-candidate-query spec) 0)))
-    (def (result status nodes roots)
+    (def (result (status : :symbol) (nodes : :list) (roots : :list)) => positive-proof
       (make-positive-proof
        status (reasoning-snapshot-identity snapshot)
        (reasoning-snapshot-generation snapshot)
@@ -127,19 +131,20 @@
             (material (and retain-closed-absence? (make-certificate-material-budget)))
             (bounded? #f)
             (derived-limit (cadr (reasoning-candidate-limits spec))))
-        (def (facts name)
+        (def (facts (name : :symbol))
           (let (relation (hash-get index name))
             (if relation (proof-relation-nodes relation) [])))
-        (def (active?) (not bounded?))
-        (def (known? name row)
+        (def (active?) => :boolean (if (not bounded?) #t #f))
+        (def (known? (name : :symbol) (row : :list)) => :boolean
           (let (relation (hash-get index name))
-            (and relation (hash-get (proof-relation-members relation) row))))
+            (if (and relation (hash-get (proof-relation-members relation) row)) #t #f)))
         ;; Reserve source and pending rows together, before copying a node.
         ;; Ordinary positive witnesses retain their existing proposal budget.
-        (def (reserve-row! row)
-          (or (not material) (certificate-material-reserve! material row)
-              (begin (set! bounded? #t) #f)))
-        (def (install! node)
+        (def (reserve-row! (row : :list)) => :boolean
+          (if (or (not material) (certificate-material-reserve! material row)
+                  (begin (set! bounded? #t) #f))
+            #t #f))
+        (def (install! (node : proof-node))
           (let* ((name (proof-node-relation node))
                  (relation (or (hash-get index name)
                                (let (owned (make-proof-relation [] #f (make-hash-table)))
@@ -151,7 +156,7 @@
             (proof-relation-tail-set! relation cell)
             (hash-put! (proof-relation-members relation) (proof-node-row node) node)
             (set! nodes (cons node nodes))))
-        (def (add! kind name row label inputs)
+        (def (add! (kind : :symbol) (name : :symbol) (row : :list) label (inputs : :list))
           (when (and (not bounded?) (not (known? name row)) (reserve-row! row))
             (let (node (make-proof-node next-id kind name (candidate-copy-pairs row)
                                        label (candidate-copy-pairs inputs)))
@@ -177,7 +182,7 @@
              (lambda ((rule :- grounding-rule))
                (let ((name rule.name) (render rule.head)
                      (body rule.body) (label rule.label))
-                 (def (walk remaining bindings inputs)
+                 (def (walk (remaining : :list) (bindings : :list) (inputs : :list))
                    (unless bounded?
                      (if (null? remaining)
                        (let (row (render bindings))
@@ -268,8 +273,7 @@
 ;;; Compile private replay metadata lookup by admitted collection shape.
 ;;; Empty/singleton collections need no table. General labels retain the
 ;;; first entry, matching assq/find without choosing order through a hash.
-;; : (-> MetadataEntries (-> MetadataKey (Maybe Metadata)))
-(def (proof-metadata-lookup entries)
+(def (proof-metadata-lookup (entries : :list))
   (match entries
     ([] (lambda (_) #f))
     ([entry] (lambda (key) (and (equal? key (car entry)) (cdr entry))))
@@ -285,8 +289,7 @@
 ;;; No producer indexes, completed verdicts or external proof values are cached.
 (defstruct positive-rule-replay (relation input-count execute) final: #t)
 
-;; : (-> InspectedRule PositiveRuleReplay)
-(def (prepare-positive-rule-replay rule)
+(def (prepare-positive-rule-replay (rule : :vector))
   (with (#(head body _) rule)
     (let* ((flow (prepare-proof-binding-flow head body))
            (render (proof-binding-flow-head flow))
@@ -333,107 +336,109 @@
 ;;     %
 (def (candidate-verify-positive-proof snapshot spec candidate-digest
                                       native-status native-rows proof
-                                      max-nodes)
-  (and (positive-proof? proof)
-       (reasoning-snapshot-valid? snapshot)
-       (eq? (positive-proof-status proof) 'complete)
-       (eq? native-status 'complete)
-       (positive-rules? spec)
-       (exact-integer? max-nodes) (> max-nodes 0)
-       (equal? (positive-proof-snapshot-identity proof)
-               (reasoning-snapshot-identity snapshot))
-       (equal? (positive-proof-snapshot-generation proof)
-               (reasoning-snapshot-generation snapshot))
-       (equal? (positive-proof-snapshot-digest proof)
-               (reasoning-snapshot-digest snapshot))
-       (equal? (positive-proof-candidate-digest proof) candidate-digest)
-       (equal? (positive-proof-query proof)
-               (vector-ref (reasoning-candidate-query spec) 0))
-       (let* ((nodes (positive-proof-nodes proof))
-              (node-count (bounded-list-length nodes max-nodes)))
-         ;; Reject the external spines before allocating the node index. Roots
-         ;; emitted by the generator contain at most one entry per proof node.
-         (and node-count
-              (bounded-list-length (positive-proof-roots proof) node-count)
-              (let* ((by-id (make-vector node-count #f))
-                     (arities (proof-metadata-lookup (candidate-schema-of snapshot spec)))
-                     (source (reasoning-snapshot-relations snapshot))
-                     (facts (reasoning-candidate-facts spec))
-                     (rules (reasoning-candidate-rules spec))
-                     (query (positive-proof-query proof))
-                     (source-rows (proof-metadata-lookup
-                                   (map (lambda (entry) (cons (car entry) (list->vector (caddr entry)))) source)))
-                     (fact-keys (and (pair? facts) (make-hash-table)))
-                     (rule-labels (proof-metadata-lookup
-                                   (map (lambda (rule)
-                                          (cons (vector-ref rule 2)
-                                            (prepare-positive-rule-replay rule))) rules)))
-                     (match-query (prepare-grounding-atom query)))
-                ;; Independent replay owns its lookup tables. Source vectors retain
-                ;; duplicate occurrence positions; label lookup retains find's first
-                ;; rule even when supplied labels repeat. No producer index is reused.
-                (for-each (lambda (fact)
-                            (hash-put! fact-keys
-                              (list (vector-ref fact 2) (vector-ref fact 0) (vector-ref fact 1)) #t)) facts)
-                (def (existing-input? id before)
-                  (and (exact-integer? id) (<= 0 id) (< id before)))
-                (def (node-valid? node index)
-                  (and (proof-node? node)
-                       (exact-integer? (proof-node-id node))
-                       (= (proof-node-id node) index)
-                       (symbol? (proof-node-relation node))
-                       (let (arity (arities (proof-node-relation node)))
-                         (and arity
-                              (equal? (bounded-list-length (proof-node-row node) arity) arity)))
-                       (case (proof-node-kind node)
-                         ((source)
-                          (and (null? (proof-node-inputs node))
-                               (let (rows
-                                     (source-rows (proof-node-relation node)))
-                                 (and rows
-                                      (exact-integer? (proof-node-label node))
-                                      (<= 1 (proof-node-label node))
-                                      (<= (proof-node-label node)
-                                          (vector-length rows))
-                                      (equal? (proof-node-row node)
-                                              (vector-ref rows
-                                               (- (proof-node-label node) 1)))))))
-                         ((candidate)
-                          (and (null? (proof-node-inputs node))
-                               fact-keys
-                               (hash-get fact-keys
-                                 (list (proof-node-label node) (proof-node-relation node)
-                                       (proof-node-row node)))))
-                         ((rule)
-                          (let (plan (rule-labels (proof-node-label node)))
-                            (and plan
-                                 (eq? (proof-node-relation node)
-                                      (positive-rule-replay-relation plan))
-                                 (equal? (bounded-list-length (proof-node-inputs node)
-                                          (positive-rule-replay-input-count plan))
-                                         (positive-rule-replay-input-count plan))
-                                 ((positive-rule-replay-execute plan)
-                                  (proof-node-inputs node) [] by-id index
-                                  (proof-node-row node)))))
-                         (else #f))))
-                (and
-                 (let loop ((remaining nodes) (index 0))
-                   (or (null? remaining)
-                       (and (node-valid? (car remaining) index)
-                            (begin
-                              ;; Only independently validated predecessors can
-                              ;; be resolved by subsequent rule nodes or roots.
-                              (vector-set! by-id index (car remaining))
-                              (loop (cdr remaining) (+ index 1))))))
-                 (andmap
-                  (lambda (id)
-                    (and (existing-input? id node-count)
-                         (eq? (proof-node-relation (vector-ref by-id id))
-                              (car query))
-                         (match-query (proof-node-row (vector-ref by-id id)) [])))
-                  (positive-proof-roots proof))
-                 (candidate-same-row-set?
-                  (map (lambda (id)
-                         (proof-node-row (vector-ref by-id id)))
-                       (positive-proof-roots proof))
-                  native-rows)))))))
+                                      max-nodes) => :boolean
+  (if (and (positive-proof? proof)
+           (reasoning-snapshot-valid? snapshot)
+           (eq? (positive-proof-status proof) 'complete)
+           (eq? native-status 'complete)
+           (positive-rules? spec)
+           (exact-integer? max-nodes) (> max-nodes 0)
+           (equal? (positive-proof-snapshot-identity proof)
+                   (reasoning-snapshot-identity snapshot))
+           (equal? (positive-proof-snapshot-generation proof)
+                   (reasoning-snapshot-generation snapshot))
+           (equal? (positive-proof-snapshot-digest proof)
+                   (reasoning-snapshot-digest snapshot))
+           (equal? (positive-proof-candidate-digest proof) candidate-digest)
+           (equal? (positive-proof-query proof)
+                   (vector-ref (reasoning-candidate-query spec) 0))
+           (let* ((nodes (positive-proof-nodes proof))
+                  (node-count (bounded-list-length nodes max-nodes)))
+             ;; Reject the external spines before allocating the node index. Roots
+             ;; emitted by the generator contain at most one entry per proof node.
+             (and node-count
+                  (bounded-list-length (positive-proof-roots proof) node-count)
+                  (let* ((by-id (make-vector node-count #f))
+                         (arities (proof-metadata-lookup (candidate-schema-of snapshot spec)))
+                         (source (reasoning-snapshot-relations snapshot))
+                         (facts (reasoning-candidate-facts spec))
+                         (rules (reasoning-candidate-rules spec))
+                         (query (positive-proof-query proof))
+                         (source-rows (proof-metadata-lookup
+                                       (map (lambda (entry) (cons (car entry) (list->vector (caddr entry)))) source)))
+                         (fact-keys (and (pair? facts) (make-hash-table)))
+                         (rule-labels (proof-metadata-lookup
+                                       (map (lambda (rule)
+                                              (cons (vector-ref rule 2)
+                                                (prepare-positive-rule-replay rule))) rules)))
+                         (match-query (prepare-grounding-atom query)))
+                    ;; Independent replay owns its lookup tables. Source vectors retain
+                    ;; duplicate occurrence positions; label lookup retains find's first
+                    ;; rule even when supplied labels repeat. No producer index is reused.
+                    (for-each (lambda (fact)
+                                (hash-put! fact-keys
+                                  (list (vector-ref fact 2) (vector-ref fact 0) (vector-ref fact 1)) #t)) facts)
+                    (def (existing-input? id (before : :fixnum)) => :boolean
+                      (if (and (exact-integer? id) (<= 0 id) (< id before)) #t #f))
+                    (def (node-valid? node (index : :fixnum)) => :boolean
+                      (if (and (proof-node? node)
+                               (exact-integer? (proof-node-id node))
+                               (= (proof-node-id node) index)
+                               (symbol? (proof-node-relation node))
+                               (let (arity (arities (proof-node-relation node)))
+                                 (and arity
+                                      (equal? (bounded-list-length (proof-node-row node) arity) arity)))
+                               (case (proof-node-kind node)
+                                 ((source)
+                                  (and (null? (proof-node-inputs node))
+                                       (let (rows
+                                             (source-rows (proof-node-relation node)))
+                                         (and rows
+                                              (exact-integer? (proof-node-label node))
+                                              (<= 1 (proof-node-label node))
+                                              (<= (proof-node-label node)
+                                                  (vector-length rows))
+                                              (equal? (proof-node-row node)
+                                                      (vector-ref rows
+                                                       (- (proof-node-label node) 1)))))))
+                                 ((candidate)
+                                  (and (null? (proof-node-inputs node))
+                                       fact-keys
+                                       (hash-get fact-keys
+                                         (list (proof-node-label node) (proof-node-relation node)
+                                               (proof-node-row node)))))
+                                 ((rule)
+                                  (let (plan (rule-labels (proof-node-label node)))
+                                    (and plan
+                                         (eq? (proof-node-relation node)
+                                              (positive-rule-replay-relation plan))
+                                         (equal? (bounded-list-length (proof-node-inputs node)
+                                                  (positive-rule-replay-input-count plan))
+                                                 (positive-rule-replay-input-count plan))
+                                         ((positive-rule-replay-execute plan)
+                                          (proof-node-inputs node) [] by-id index
+                                          (proof-node-row node)))))
+                                 (else #f)))
+                        #t #f))
+                    (and
+                     (let loop ((remaining nodes) (index 0))
+                       (or (null? remaining)
+                           (and (node-valid? (car remaining) index)
+                                (begin
+                                  ;; Only independently validated predecessors can
+                                  ;; be resolved by subsequent rule nodes or roots.
+                                  (vector-set! by-id index (car remaining))
+                                  (loop (cdr remaining) (+ index 1))))))
+                     (andmap
+                      (lambda (id)
+                        (and (existing-input? id node-count)
+                             (eq? (proof-node-relation (vector-ref by-id id))
+                                  (car query))
+                             (match-query (proof-node-row (vector-ref by-id id)) [])))
+                      (positive-proof-roots proof))
+                     (candidate-same-row-set?
+                      (map (lambda (id)
+                             (proof-node-row (vector-ref by-id id)))
+                           (positive-proof-roots proof))
+                      native-rows))))))
+    #t #f))

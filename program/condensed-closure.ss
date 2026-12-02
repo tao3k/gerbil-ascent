@@ -6,7 +6,7 @@
         (only-in :gerbil-ascent/core/dependency-graph
                  gerbil-ascent-graph-components/packed gerbil-ascent-graph-components/packed-boundary)
         (only-in :gerbil-ascent/core/view-value make-relation-view make-paged-binary-visitors))
-(export gerbil-ascent-condense-closure gerbil-ascent-extend-condensed-closure
+(export condensed-closure condensed-merge-undo condensed-order condensed-run condensed-witness gerbil-ascent-condense-closure gerbil-ascent-extend-condensed-closure
         gerbil-ascent-remove-condensed-edge
         condensed-closure? condensed-closure-source condensed-closure-size
         gerbil-ascent-condensed-same-partition?
@@ -30,7 +30,7 @@
 (def dense-limit 8192)
 
 (defrule (slot-bit i) (arithmetic-shift 1 i))
-(def (fold-members bits consume state)
+(def (fold-members (bits : :integer) (consume : :procedure) state)
   (let loop ((remaining bits) (acc state))
     (if (zero? remaining) acc
       (let* ((other (bitwise-and remaining (- remaining 1)))
@@ -39,17 +39,17 @@
 
 ;; Incoming masks exclude self arcs. The direct diagonal still records
 ;; the existence of a nonempty internal path.
-(def (record-incoming! incoming target source-bit)
+(def (record-incoming! (incoming : :vector) (target : :fixnum) (source-bit : :integer))
   (vector-set! incoming target (bitwise-ior (vector-ref incoming target) source-bit)))
 
-(def (edit-incoming incoming source target insert?)
+(def (edit-incoming (incoming : :vector) (source : :fixnum) (target : :fixnum) insert?)
   (let ((next (vector-copy incoming)) (bit (slot-bit source)))
     (if insert?
       (record-incoming! next target bit)
       (vector-set! next target (bitwise-and (vector-ref next target) (bitwise-not bit))))
     next))
 
-(def (reverse-quotient-mask incoming direct target)
+(def (reverse-quotient-mask (incoming : :vector) (direct : :vector) (target : :fixnum))
   (let (root (slot-bit target))
     (let walk ((pending root) (settled 0))
       (if (zero? pending)
@@ -62,7 +62,7 @@
                              (bitwise-not done))
                 done))))))
 
-(def (build-condensed-order ordered positions owner checkpoint!)
+(def (build-condensed-order (ordered : :list) (positions :~ hash-table?) (owner : :vector) (checkpoint! : :procedure))
   ;; Run boundaries share the immutable ordered label spine.
   (let scan ((rest ordered) (start ordered) (group #f) (runs []) (count 0))
     (checkpoint!)
@@ -77,7 +77,7 @@
               (else (scan (cdr rest) rest next
                       (cons (make-condensed-run group start rest) runs) (+ count 1))))))))
 
-(def (visit-condensed-runs (order :- condensed-order) mask consume)
+(def (visit-condensed-runs (order :- condensed-order) (mask : :integer) (consume : :procedure))
   (for-each
     (lambda ((run :- condensed-run))
       (when (bit-set? run.group mask)
@@ -96,7 +96,7 @@
 
 ;; A cold capture checks the complete source once. Its validation table
 ;; and temporary encoded arcs are released before component traversal.
-(def (capture-adjacency size visit-source checkpoint!)
+(def (capture-adjacency size (visit-source : :procedure) (checkpoint! : :procedure))
   (let/cc decline
     (unless (and (exact-integer? size) (<= 0 size (* dense-limit dense-limit)))
       (decline #f))
@@ -142,14 +142,15 @@
             (fill (fx+ i 1))))
         (vector positions (list->vector (reverse! vertices)) adjacent)))))
 
-(def (gerbil-ascent-condense-closure source size visit-source checkpoint!)
+(def (gerbil-ascent-condense-closure source size (visit-source : :procedure) (checkpoint! : :procedure))
   (alet (capture (capture-adjacency size visit-source checkpoint!))
     (condense-adjacent source size (vector-ref capture 0) (vector-ref capture 1)
       (vector-ref capture 2) #f gerbil-ascent-graph-components/packed checkpoint!)))
 
 ;; Consume the admitted adjacency directly. The partitioner returns each
 ;; component before its quotient successors.
-(def (condense-adjacent source size positions labels adjacent ordered partition checkpoint!)
+(def (condense-adjacent source (size : :fixnum) (positions :~ hash-table?) (labels : :vector)
+                        (adjacent : :vector) ordered (partition : :procedure) (checkpoint! : :procedure))
   (let* ((members (list->vector (partition adjacent checkpoint!)))
          (groups (vector-length members))
          (owner (make-vector (vector-length adjacent) #f))
@@ -211,18 +212,19 @@
                positions owner checkpoint!)
              cross #f)))))
 
-(def (repair-partition (prior :- condensed-closure) source size adjacent checkpoint!)
+(def (repair-partition (prior :- condensed-closure) source (size : :fixnum)
+                       (adjacent : :vector) (checkpoint! : :procedure))
   (condense-adjacent source size prior.positions prior.labels adjacent
     (condensed-order-labels prior.order)
     gerbil-ascent-graph-components/packed checkpoint!))
 
 ;; Local partitions may assign dense ordinals in a different order.
 ;; Traverse the quotient dependencies before closing each mask.
-(def (close-edited-quotient direct incoming checkpoint!)
+(def (close-edited-quotient (direct : :vector) (incoming : :vector) (checkpoint! : :procedure))
   (let* ((groups (vector-length direct))
          (reach (make-vector groups 0))
          (status (make-vector groups #f)))
-    (def (close! g)
+    (def (close! (g : :fixnum))
       (checkpoint!)
       (case (vector-ref status g)
         ((done) (vector-ref reach g))
@@ -247,8 +249,9 @@
 
 ;; Keep the member spines for unchanged SCCs. Translate their old mask
 ;; bits; only a destination that split needs concrete target endpoints.
-(def (repair-local (prior :- condensed-closure) source size adjacent affected replacements split? checkpoint!
-                   (undo #f) (boundary #f))
+(def (repair-local (prior :- condensed-closure) source (size : :fixnum) (adjacent : :vector)
+                   (affected : :integer) (replacements : :list) split? (checkpoint! : :procedure)
+                   (undo #f) (boundary #f)) => condensed-closure
   (let* ((old-groups (vector-length prior.members))
          (translate (make-vector old-groups #f))
          (unchanged
@@ -369,7 +372,8 @@
           prior.positions owner checkpoint!)
         #f undo))))
 
-(def (merge-local (prior :- condensed-closure) source size adjacent a b checkpoint! undo)
+(def (merge-local (prior :- condensed-closure) source (size : :fixnum) (adjacent : :vector)
+                  (a : :fixnum) (b : :fixnum) (checkpoint! : :procedure) undo) => condensed-closure
   (let* ((forward (bitwise-ior (slot-bit b) (vector-ref prior.reach b)))
          (affected
           (fold-members forward
@@ -384,7 +388,8 @@
             [])))
     (repair-local prior source size adjacent affected (list vertices) #f checkpoint! undo)))
 
-(def (split-local (prior :- condensed-closure) source size adjacent group checkpoint! fused?)
+(def (split-local (prior :- condensed-closure) source (size : :fixnum) (adjacent : :vector)
+                  (group : :fixnum) (checkpoint! : :procedure) fused?) => condensed-closure
   (let*-values (((selected) (vector-ref prior.members group))
                 ((parts boundary)
                  (if fused?
@@ -396,8 +401,8 @@
       (repair-local prior source size adjacent (slot-bit group) parts #t checkpoint! #f boundary))))
 
 (def (gerbil-ascent-condensed-same-partition? (prior :- condensed-closure)
-                                             (next :- condensed-closure))
-  (eq? prior.owner next.owner))
+                                             (next :- condensed-closure)) => :boolean
+  (if (eq? prior.owner next.owner) #t #f))
 
 (def (neighbor-offset row target (checkpoint! #f))
   (and target
@@ -408,7 +413,7 @@
                   (when checkpoint! (checkpoint!))
                   (if (fx= (u16vector-ref row i) target) i (scan (fx+ i 1)))))))))
 
-(def (splice-neighbor row at skip replacement)
+(def (splice-neighbor row (at : :fixnum) (skip : :fixnum) replacement)
   (let* ((added (if replacement 1 0))
          (next (make-u16vector (+ (- (u16vector-length row) skip) added))))
     (u16vector-copy! next 0 row 0 at)
@@ -419,8 +424,9 @@
 ;; Appends share the exact previous source spine. A packed replacement
 ;; instead supplies the next target of this origin to preserve witness order.
 ;; An edge that can merge components must rebuild the quotient.
-(def (gerbil-ascent-extend-condensed-closure (prior :- condensed-closure) source size row checkpoint!
-                                           (packed-edit? #f) (local? #f) (reuse-merge? #f))
+(def (gerbil-ascent-extend-condensed-closure (prior :- condensed-closure) source (size : :fixnum)
+                                             (row : :pair) (checkpoint! : :procedure)
+                                             (packed-edit? #f) (local? #f) (reuse-merge? #f))
   (let* ((left (car row)) (right (cadr row))
          (x (and (fixnum? left) (hash-get prior.positions left)))
          (y (and (fixnum? right) (hash-get prior.positions right))))
@@ -454,7 +460,8 @@
                  adjacent prior.members prior.owner direct incoming reach prior.order
                  (and (= a b) prior.cross) #f)))))))
 
-(def (has-cross-edge? adjacent members owner a b checkpoint!)
+(def (has-cross-edge? (adjacent : :vector) (members : :vector) (owner : :vector)
+                      (a : :fixnum) (b : :fixnum) (checkpoint! : :procedure))
   (let/cc found
     (for-each
       (lambda (v)
@@ -464,12 +471,13 @@
       (vector-ref members a))
     #f))
 
-(def (withdrawal-reach direct prior-reach origin checkpoint!)
+(def (withdrawal-reach (direct : :vector) (prior-reach : :vector) (origin : :fixnum) (checkpoint! : :procedure))
   (let ((reach (vector-copy prior-reach))
         (ready (make-vector (vector-length direct) #f)))
-    (def (affected? g)
-      (or (= g origin) (bit-set? origin (vector-ref prior-reach g))))
-    (def (refresh! g)
+    (def (affected? g) => :boolean
+      (using (g :- :fixnum)
+        (if (or (= g origin) (bit-set? origin (vector-ref prior-reach g))) #t #f)))
+    (def (refresh! (g : :fixnum))
       (checkpoint!)
       (unless (or (vector-ref ready g) (not (affected? g)))
         (let (mask (vector-ref direct g))
@@ -486,15 +494,17 @@
     reach))
 
 (def (restore-merge-partition (prior :- condensed-closure) (undo :- condensed-merge-undo)
-                               source size adjacent checkpoint!)
+                              source (size : :fixnum) (adjacent : :vector)
+                              (checkpoint! : :procedure)) => condensed-closure
   (checkpoint!)
   (make-condensed-closure source size prior.positions prior.labels
     adjacent undo.members undo.owner undo.direct undo.incoming undo.reach undo.order undo.cross #f))
 
 ;; A non-self edge inside a component may split it, but both endpoints
 ;; remain incident. A cross-edge edit retains both cyclic owner domains.
-(def (gerbil-ascent-remove-condensed-edge (prior :- condensed-closure) source size row checkpoint!
-                                           (local? #f) (unmetered-edit? #f))
+(def (gerbil-ascent-remove-condensed-edge (prior :- condensed-closure) source (size : :fixnum)
+                                          (row : :pair) (checkpoint! : :procedure)
+                                          (local? #f) (unmetered-edit? #f))
   (let ((x (hash-get prior.positions (car row))) (y (hash-get prior.positions (cadr row))))
     (and x y
          (alet (at (neighbor-offset (vector-ref prior.adjacent x) y checkpoint!))
@@ -540,8 +550,9 @@
              (else #f)))))))
 
 ;; Group masks are exact, including the self bit only for a nonempty path.
-(def (gerbil-ascent-condensed-closure-view (index :- condensed-closure) version room checkpoint!
-                                            (count-by-size? #f))
+(def (gerbil-ascent-condensed-closure-view (index :- condensed-closure) (version : :fixnum)
+                                           (room : :real) (checkpoint! : :procedure)
+                                           (count-by-size? #f))
   (let/cc decline
     (let* ((labels index.labels) (positions index.positions) (owner index.owner)
            (members index.members) (reach index.reach) (groups (vector-length members))
@@ -675,7 +686,7 @@
 
 ;; A held Result keeps witness inputs but cannot retain the Session's
 ;; preceding partition purely because it published a merging edit.
-(def (gerbil-ascent-condensed-witness-index (index :- condensed-closure))
+(def (gerbil-ascent-condensed-witness-index (index :- condensed-closure)) => condensed-closure
   (if (or index.merge-undo index.cross)
     (make-condensed-closure index.source index.size index.positions index.labels
       index.adjacent index.members index.owner index.direct index.incoming index.reach index.order #f #f)
@@ -688,7 +699,7 @@
 
 ;; This read-only search records one nonempty path from the captured graph.
 ;; It charges every inspected edge and never returns a partial witness.
-(def (gerbil-ascent-condensed-witness (index :- condensed-closure) version from to budget)
+(def (gerbil-ascent-condensed-witness (index :- condensed-closure) (version : :fixnum) from to budget)
   (unless (and (exact-integer? budget) (>= budget 0))
     (error "invalid ASCENT closure witness budget" budget))
   (let ((x (and (fixnum? from) (hash-get index.positions from)))
@@ -717,15 +728,16 @@
                  (search (+ head 1))))
              #f)))))
 
-(def (gerbil-ascent-verify-condensed-witness (index :- condensed-closure) version proof)
-  (and (condensed-witness? proof)
-       (eq? index.source (condensed-witness-identity proof))
-       (= version (condensed-witness-version proof))
-       (let (path (condensed-witness-path proof))
-         (and (pair? (cdr path))
-              (let check ((left (hash-get index.positions (car path))) (rest (cdr path)))
-                (and left
-                     (or (null? rest)
-                         (let (right (hash-get index.positions (car rest)))
-                           (and (neighbor-offset (vector-ref index.adjacent left) right)
-                                (check right (cdr rest)))))))))))
+(def (gerbil-ascent-verify-condensed-witness (index :- condensed-closure) (version : :fixnum) proof) => :boolean
+  (if (and (condensed-witness? proof)
+           (eq? index.source (condensed-witness-identity proof))
+           (= version (condensed-witness-version proof))
+           (let (path (condensed-witness-path proof))
+             (and (pair? (cdr path))
+                  (let check ((left (hash-get index.positions (car path))) (rest (cdr path)))
+                    (and left
+                         (or (null? rest)
+                             (let (right (hash-get index.positions (car rest)))
+                               (and (neighbor-offset (vector-ref index.adjacent left) right)
+                                    (check right (cdr rest))))))))))
+    #t #f))

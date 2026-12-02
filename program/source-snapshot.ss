@@ -9,7 +9,7 @@
         (only-in :std/iter for in-range)
         (only-in "source-log.ss" gerbil-ascent-source-log-rows)
         (only-in "scheme-checked.ss" relational-scalar?))
-(export gerbil-ascent-source-snapshot gerbil-ascent-prepare-source-snapshot
+(export source-snapshot source-materialization gerbil-ascent-source-snapshot gerbil-ascent-prepare-source-snapshot
         gerbil-ascent-prepare-source-log-snapshot
         gerbil-ascent-source-log-snapshot-equal?
         gerbil-ascent-source-snapshot-scalar?
@@ -22,43 +22,35 @@
 
 ;;; The thunk captures only owned read-only rows, never a previous cut. Scalar
 ;;; classification invokes no user code and does not replace row admission.
-;; : (forall (r) (-> [r] [r] [r] (SourceMaterialization r)))
-;; : (-> SourceBase ReversedAdditions OrderedSourceRows SourceMaterialization)
 ;; BEGIN GENERATED SCALAR MATERIALIZATION
-(def (capture-source-materialization base additions rows)
+(def (capture-source-materialization (base : :list) (additions : :list) (rows : :list)) => source-materialization
   (make-source-materialization base additions rows
     (delay (andmap (cut andmap relational-scalar? <>) rows))))
 ;; END GENERATED SCALAR MATERIALIZATION
 
-;; : (forall (r) (-> [r] [r] (SourceMaterialization r) (SourceMaterialization r)))
-;; : (-> SourceBase ReversedAdditions SourceMaterialization SourceMaterialization)
-(def (materialize-source-log base additions (previous :- source-materialization))
+(def (materialize-source-log (base : :list) (additions : :list) (previous :- source-materialization)) => source-materialization
   (if (and (eq? base previous.base) (eq? additions previous.additions)) previous
     (capture-source-materialization base additions
       (gerbil-ascent-source-log-rows base additions))))
 
 ;;; Exact root evidence avoids a second value scan; it cannot certify a
 ;;; foreign candidate, a stale log or a different materialized row spine.
-;; : (forall (p r) (-> (SourceSnapshot p) p Natural (SourceLog r) [r] Boolean))
-;; : (-> SourceSnapshot Program Natural SourceLog Rows Boolean)
 (def (gerbil-ascent-source-log-snapshot-equal? (snapshot :- source-snapshot)
-                                             candidate index log rows)
-  (and (eq? candidate snapshot.program)
-       (using (materialization (vector-ref snapshot.materializations index) :- source-materialization)
-         (and (eq? (car log) materialization.base)
-              (eq? (cdr log) materialization.additions)
-              (eq? rows materialization.rows)))))
+                                             candidate (index : :fixnum) (log : :pair) rows) => :boolean
+  (if (and (eq? candidate snapshot.program)
+           (using (materialization (vector-ref snapshot.materializations index) :- source-materialization)
+             (and (eq? (car log) materialization.base)
+                  (eq? (cdr log) materialization.additions)
+                  (eq? rows materialization.rows))))
+    #t #f))
 
-;; : (forall (p r) (-> (SourceSnapshot p) p Natural [r] Boolean))
-;; : (-> SourceSnapshot Program Natural Rows Boolean)
-(def (gerbil-ascent-source-snapshot-scalar? (snapshot :- source-snapshot) candidate index rows)
-  (and (eq? candidate snapshot.program)
-       (using (materialization (vector-ref snapshot.materializations index) :- source-materialization)
-         (and (eq? rows materialization.rows) (force materialization.scalar?)))))
+(def (gerbil-ascent-source-snapshot-scalar? (snapshot :- source-snapshot) candidate (index : :fixnum) rows) => :boolean
+  (if (and (eq? candidate snapshot.program)
+           (using (materialization (vector-ref snapshot.materializations index) :- source-materialization)
+             (and (eq? rows materialization.rows) (force materialization.scalar?))))
+    #t #f))
 
-;; : (forall (p) (-> p (SourceSnapshot p)))
-;; : (-> Program SourceSnapshot)
-(def (gerbil-ascent-source-snapshot program)
+(def (gerbil-ascent-source-snapshot program) => source-snapshot
   (let (declarations (.ref program 'relations))
     (let (rows (list->vector (map (lambda (relation) (.ref relation 'rows)) declarations)))
       (make-source-snapshot program program declarations rows
@@ -67,18 +59,14 @@
 ;;; Row identity selects unchanged declaration views, not row validity. Fresh
 ;;; engines still admit every row, invoke field/provider checks and charge budgets.
 ;;; Changed views inherit the fixed template, keeping prototype depth bounded.
-;; : (forall (p) (-> (SourceSnapshot p) RowVector (SourceSnapshot p)))
-;; : (-> SourceSnapshot RowVector SourceSnapshot)
-(def (gerbil-ascent-prepare-source-snapshot snapshot rows)
+(def (gerbil-ascent-prepare-source-snapshot (snapshot : source-snapshot) (rows : :vector)) => source-snapshot
   (prepare-source-snapshot snapshot rows
     (vector-map (lambda (base) (capture-source-materialization base [] base)) rows) #f))
 
 ;;; Share only exact persistent log roots, never mutable source-state headers.
 ;;; Preparation owns new records and remains provisional until caller adoption.
 ;;; Fresh engine admission still checks every row and charges every occurrence.
-;; : (forall (p r) (-> (SourceSnapshot p) (Vector (SourceLog r)) (SourceSnapshot p)))
-;; : (-> SourceSnapshot SourceLogVector SourceSnapshot)
-(def (gerbil-ascent-prepare-source-log-snapshot (snapshot :- source-snapshot) logs)
+(def (gerbil-ascent-prepare-source-log-snapshot (snapshot :- source-snapshot) (logs : :vector)) => source-snapshot
   (unless (= (vector-length logs) (vector-length snapshot.rows))
     (error "invalid ASCENT source snapshot width"))
   (let ((rows (make-vector (vector-length logs)))
@@ -93,8 +81,7 @@
             (vector-set! rows index next.rows)))))
     (if changed? (prepare-source-snapshot snapshot rows materializations #t) snapshot)))
 
-;; : (-> SourceSnapshot RowVector MaterializationVector Boolean SourceSnapshot)
-(def (prepare-source-snapshot snapshot rows materializations roots-changed?)
+(def (prepare-source-snapshot (snapshot : source-snapshot) (rows : :vector) (materializations : :vector) roots-changed?) => source-snapshot
   (with ((source-snapshot template program declarations previous _) snapshot)
     (unless (= (vector-length rows) (vector-length previous))
       (error "invalid ASCENT source snapshot width"))

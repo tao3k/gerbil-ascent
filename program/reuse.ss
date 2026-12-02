@@ -15,7 +15,7 @@
         (only-in :gerbil-ascent/core/rule-semantics gerbil-ascent-lattice-key)
         (only-in "update-selection.ss" gerbil-ascent-update-selection
                  gerbil-ascent-update-active-plans gerbil-ascent-select-rule-plans))
-(export gerbil-ascent-prepare-session-reuse gerbil-ascent-reuse-active-rules
+(export session-reuse closure-seed-state gerbil-ascent-prepare-session-reuse gerbil-ascent-reuse-active-rules
         gerbil-ascent-activate-rules gerbil-ascent-activate-selected-rules
         session-reuse? session-reuse-result session-reuse-affected
         gerbil-ascent-seed-session-reuse! make-closure-seed-state
@@ -40,9 +40,7 @@
 
 ;;; A relation with no rule head can contain only admitted source occurrences.
 ;;; Keep every written relation conservative, including inactive/self rules.
-;; : (forall (a) (-> a Natural (Vector Boolean)))
-;; : (-> Analysis Natural SourceOnlyRelations)
-(def (source-only-relations analysis count)
+(def (source-only-relations (analysis : :vector) (count : :fixnum))
   (let (source-only (make-vector count #t))
     (for-each (lambda (rule)
                 (for-each (lambda (head) (vector-set! source-only (vector-ref head 0) #f))
@@ -50,8 +48,6 @@
     source-only))
 
 ;; gerbil-ascent-prepare-session-reuse
-;; : (forall (p r a c s o) (-> (Vector (SourceLog r)) p r a (Maybe s) (Maybe o) (Maybe c)))
-;; : (-> SourceLogVector Program EvaluationResult Analysis (Maybe SourceSnapshot) (Maybe OwnedPublication) (Maybe NativeReuse))
 ;; | doc m%
 ;;     Admit a completed closure for stable source-only updates. The affected
 ;;     dependency closure includes positive, negative and aggregate reads.
@@ -63,17 +59,19 @@
 ;;     ;; => a private reuse capsule, or #f for unsupported callbacks/providers
 ;;     ```
 ;;   %
-(def (gerbil-ascent-prepare-session-reuse previous candidate completed analysis
+(def (gerbil-ascent-prepare-session-reuse (previous : :vector) candidate completed (analysis : :vector)
                                        (source-cut #f) (publication #f))
   (prepare-reuse previous candidate completed analysis source-cut publication #f))
 
 ;; Only the choice Session's restoration of its own committed cut can
 ;; skip revalidating immutable Set rows. Replacements use the ordinary owner.
-(def (gerbil-ascent-prepare-parent-reuse previous candidate completed analysis source-cut publication)
+(def (gerbil-ascent-prepare-parent-reuse (previous : :vector) candidate completed (analysis : :vector)
+                                         source-cut publication)
   (prepare-reuse previous candidate completed analysis source-cut publication
     (not (current-ascent-execution-control))))
 
-(def (prepare-reuse previous candidate completed analysis source-cut publication parent?)
+(def (prepare-reuse (previous : :vector) candidate completed (analysis : :vector)
+                    source-cut publication parent?)
   (unless (gerbil-ascent-result-complete? completed) (error "cannot reuse a partial closure"))
   ;; Root evidence specializes only source equality; completed/eligible
   ;; admission and transitive dependency closure remain authoritative.
@@ -99,9 +97,7 @@
 (def gerbil-ascent-activate-rules
   (@compose1 gerbil-ascent-activate-plans (cut vector-ref <> 5)))
 
-;; : (forall (a r) (-> a Vector (Vector [r])))
 ;; gerbil-ascent-activate-selected-rules
-;;   : (-> Analysis AffectedRelations ActiveRulesByStratum)
 ;;   | doc m%
 ;;       Select immutable affected plans before creating engine-owned frames.
 ;;       No frame is allocated for discarded rules or unselected output heads.
@@ -113,13 +109,11 @@
 ;;       ;; => fresh frames only for the selected plans
 ;;       ```
 ;;     %
-(def (gerbil-ascent-activate-selected-rules analysis affected)
+(def (gerbil-ascent-activate-selected-rules (analysis : :vector) (affected : :vector))
   (gerbil-ascent-activate-plans
    (gerbil-ascent-select-rule-plans (vector-ref analysis 5) affected)))
 
 ;; gerbil-ascent-reuse-active-rules
-;; : (forall (r c) (-> (Vector [r]) (Maybe c) (Vector [r])))
-;; : (-> ActiveRulesByStratum (Maybe NativeReuse) ActiveRulesByStratum)
 ;; | doc m%
 ;;     Select affected heads while retaining the complete activation for
 ;;     later source appends. Partial heads receive their own compiled frames.
@@ -131,7 +125,7 @@
 ;;     ;; => all-rules, with no filtering or new frames
 ;;     ```
 ;;   %
-(def (gerbil-ascent-reuse-active-rules full-active-by-stratum reuse)
+(def (gerbil-ascent-reuse-active-rules (full-active-by-stratum : :vector) reuse)
   (if (not reuse)
     full-active-by-stratum
     (using (reuse :- session-reuse)
@@ -144,7 +138,7 @@
 ;; : (-> AllRows Membership DeltaRows AllSizes DeltaSizes LatticeRows ClosureSeedState)
 (defstruct closure-seed-state (all seen delta all-size delta-size lattice-rows) final: #t)
 
-(def (seed-base-membership schema index base seen check join)
+(def (seed-base-membership (schema : :vector) (index : :fixnum) (base : :list) seen check join)
   (cond
     ((and (not check) (not join)) seen)
     ((or (not check)
@@ -169,7 +163,7 @@
 ;; spine. The first membership consumer builds a private table from it.
 (def deferred-reuse-membership (list 'deferred-reuse-membership))
 
-(def (gerbil-ascent-ensure-reuse-membership! all seen index)
+(def (gerbil-ascent-ensure-reuse-membership! (all : :vector) (seen : :vector) (index : :fixnum))
   (let (present (vector-ref seen index))
     (if (eq? present deferred-reuse-membership)
       (let ((fresh (make-hash-table)) (controlled? (current-ascent-execution-control)))
@@ -182,8 +176,6 @@
       present)))
 
 ;; gerbil-ascent-seed-session-reuse!
-;; : (forall (r s b) (-> r s b Nat Nat Nat Nat))
-;; : (-> NativeReuse Schema ClosureSeedState Nat Nat Nat Nat)
 ;; | doc m%
 ;;     Admit unaffected completed relations into this engine's fresh buffers.
 ;;     Return the unique derived fact count after row and budget checks. Storage
@@ -196,8 +188,9 @@
 ;;     ;; => the derived count seeded from independent completed components
 ;;     ```
 ;;   %
-(def (gerbil-ascent-seed-session-reuse! reuse schema buffers
-                                      source-materialized-count derived-limit output-limit)
+(def (gerbil-ascent-seed-session-reuse! reuse (schema : :vector) (buffers : closure-seed-state)
+                                      (source-materialized-count : :fixnum)
+                                      (derived-limit : :real) (output-limit : :real))
   (let ((names (vector-ref schema 1))
         (arity (vector-ref schema 2))
         (field-checkers (vector-ref schema 3))
@@ -214,7 +207,7 @@
       (when (or (> derived-count derived-limit)
                 (> (+ source-materialized-count derived-count) output-limit))
         (error "ASCENT reused closure fact budget exceeded")))
-    (def (seed-membership! index rows base join)
+    (def (seed-membership! (index : :fixnum) (rows : :list) (base : :list) join)
       (let* ((check (vector-ref field-checkers index))
              (base-present (seed-base-membership schema index base (vector-ref seen index) check join))
              (present (if (and (null? base) (null? rows) (not join))

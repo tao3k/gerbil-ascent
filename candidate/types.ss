@@ -55,9 +55,7 @@
 
 (def +max-output-facts+ +inf.0)
 
-;; : (forall (row) (-> SourceId Nat (Relations row) Digest))
-;; : (-> SourceId Nat Relations Digest)
-(def (reasoning-snapshot-content-digest identity generation relations)
+(def (reasoning-snapshot-content-digest identity (generation : :integer) (relations : :list))
   (hex-encode
    (sha256
     (string->utf8
@@ -67,66 +65,62 @@
                       identity generation relations)
                 port)))))))
 
-;; : (forall (a) (-> a Boolean))
-;; : (-> Datum Boolean)
-(def (snapshot-scalar? value)
-  (or (exact-integer? value) (boolean? value)
-      (symbol? value) (char? value)))
+(def (snapshot-scalar? value) => :boolean
+  (if (or (exact-integer? value) (boolean? value)
+          (symbol? value) (char? value))
+    #t #f))
 
-;; : (forall (row) (-> (Row row) Nat Boolean))
-;; : (-> Row Nat Boolean)
-(def (snapshot-row-valid? row arity)
-  (and (list? row) (= (length row) arity)
-       (andmap snapshot-scalar? row)))
+(def (snapshot-row-valid? row (arity : :integer)) => :boolean
+  (if (and (list? row) (= (length row) arity)
+           (andmap snapshot-scalar? row))
+    #t #f))
 
-;; : (forall (row) (-> (Relation row) (Map Symbol Boolean) Nat Boolean))
-;; : (-> Relation SeenNames Nat Boolean)
-(def (snapshot-relation-valid? entry names remaining-facts)
-  (and (list? entry) (= (length entry) 3)
-       (symbol? (car entry))
-       (not (hash-get names (car entry)))
-       (exact-integer? (cadr entry))
-       (<= 0 (cadr entry))
-       (list? (caddr entry))
-       (<= (length (caddr entry)) remaining-facts)
-       (andmap (lambda (row) (snapshot-row-valid? row (cadr entry)))
-               (caddr entry))
-       (begin (hash-put! names (car entry) #t) #t)))
+(def (snapshot-relation-valid? entry (names :~ hash-table?) (remaining-facts : :real)) => :boolean
+  (if (and (list? entry) (= (length entry) 3)
+           (symbol? (car entry))
+           (not (hash-get names (car entry)))
+           (exact-integer? (cadr entry))
+           (<= 0 (cadr entry))
+           (list? (caddr entry))
+           (<= (length (caddr entry)) remaining-facts)
+           (andmap (lambda (row) (snapshot-row-valid? row (cadr entry)))
+                   (caddr entry))
+           (begin (hash-put! names (car entry) #t) #t))
+    #t #f))
 
 ;;; This consistency check is the bounded structural gate. Digest hashing is
 ;;; deliberately last so malformed or over-limit input cannot enter it.
 ;;; A visible constructor and mutable Scheme lists make the stored digest
 ;;; only a claim until current contents are checked. This check establishes
 ;;; internal consistency, never authority over the named source.
-;; : (forall (row) (-> (Snapshot row) Boolean))
-;; : (-> ReasoningSnapshot Boolean)
-(def (reasoning-snapshot-valid? snapshot)
-  (and (reasoning-snapshot? snapshot)
-       (or (symbol? (reasoning-snapshot-identity snapshot))
-           (string? (reasoning-snapshot-identity snapshot)))
-       (exact-integer? (reasoning-snapshot-generation snapshot))
-       (<= 0 (reasoning-snapshot-generation snapshot))
-       (let ((relations (reasoning-snapshot-relations snapshot))
-             (names (make-hash-table))
-             (facts 0))
-         (and
-          (reasoning-bounded-data? relations 131072 128)
-          (list? relations)
-          (<= (length relations) +max-relations+)
-          (andmap
-           (lambda (entry)
-             (and (snapshot-relation-valid?
-                   entry names (- +max-input-facts+ facts))
-                  (begin
-                    (set! facts (+ facts (length (caddr entry))))
-                    #t)))
-           relations)
-          (equal?
-           (reasoning-snapshot-digest snapshot)
-           (reasoning-snapshot-content-digest
-            (reasoning-snapshot-identity snapshot)
-            (reasoning-snapshot-generation snapshot)
-            relations))))))
+(def (reasoning-snapshot-valid? snapshot) => :boolean
+  (if (and (reasoning-snapshot? snapshot)
+           (or (symbol? (reasoning-snapshot-identity snapshot))
+               (string? (reasoning-snapshot-identity snapshot)))
+           (exact-integer? (reasoning-snapshot-generation snapshot))
+           (<= 0 (reasoning-snapshot-generation snapshot))
+           (let ((relations (reasoning-snapshot-relations snapshot))
+                 (names (make-hash-table))
+                 (facts 0))
+             (and
+              (reasoning-bounded-data? relations 131072 128)
+              (list? relations)
+              (<= (length relations) +max-relations+)
+              (andmap
+               (lambda (entry)
+                 (and (snapshot-relation-valid?
+                       entry names (- +max-input-facts+ facts))
+                      (begin
+                        (set! facts (+ facts (length (caddr entry))))
+                        #t)))
+               relations)
+              (equal?
+               (reasoning-snapshot-digest snapshot)
+               (reasoning-snapshot-content-digest
+                (reasoning-snapshot-identity snapshot)
+                (reasoning-snapshot-generation snapshot)
+                relations)))))
+    #t #f))
 
 ;;; Module publication contract; candidate data contracts above are unchanged.
 

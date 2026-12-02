@@ -4,4 +4,4 @@
 (package:
  gerbil-ascent
  depend:
- ("github.com/tao3k/gebril-yuanxu@e5054c5d1e61bc3f5bfedc70333ffbe9d39ef658"))
+ ("github.com/tao3k/gebril-yuanxu@2304ceaf3425f86259eb318a7ce471d3e3ba7587"))

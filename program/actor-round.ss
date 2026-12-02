@@ -11,8 +11,6 @@
         gerbil-ascent-actor-round-eligible?)
 
 ;; gerbil-ascent-actor-round-eligible?
-;; : (forall (r s i l f) (-> [r] (Vector s) (Vector i) (Vector l) (Vector f) Boolean))
-;; : (-> AdmittedRulePlans StorageProviders IndexProviders LatticeJoins FieldCheckers Boolean)
 ;; | doc m%
 ;;     Admit parallel computation only for pure plans and private canonical Set or frozen UF
 ;;     storage/index receivers, without lattice or user field callbacks. The
@@ -25,22 +23,23 @@
 ;;     ;; => #t only when each computation/Provider permits actor execution
 ;;     ```
 ;;   %
-(def (gerbil-ascent-actor-round-eligible? rules storages indexes joins fields)
-  (and (andmap (lambda (rule) (gerbil-ascent-pure-positive-plan? (vector-ref rule 5))) rules)
-       (andmap (lambda (provider) (or (gerbil-ascent-canonical-set-storage-provider? provider)
-                                    (gerbil-ascent-canonical-view-storage-provider? provider)))
-               (vector->list storages))
-       (andmap gerbil-ascent-canonical-hash-index-provider? (vector->list indexes))
-       (andmap not (vector->list joins))
-       (andmap not (vector->list fields))))
+(def (gerbil-ascent-actor-round-eligible? rules storages indexes joins fields) => :boolean
+  (using ((rules :- :list) (storages :- :vector) (indexes :- :vector)
+          (joins :- :vector) (fields :- :vector))
+    (if (and (andmap (lambda (rule) (gerbil-ascent-pure-positive-plan? (vector-ref rule 5))) rules)
+             (andmap (lambda (provider) (or (gerbil-ascent-canonical-set-storage-provider? provider)
+                                          (gerbil-ascent-canonical-view-storage-provider? provider)))
+                     (vector->list storages))
+             (andmap gerbil-ascent-canonical-hash-index-provider? (vector->list indexes))
+             (andmap not (vector->list joins))
+             (andmap not (vector->list fields)))
+      #t #f)))
 
 ;;; A worker owns one task and at most one 32-row batch awaiting owner credit.
 ;;; Workers and their joining monitors live for one round and are reused only
 ;;; after task completion. The coordinator alone admits tasks and merges rows.
 ;;; Failure stops admission and drains assigned tasks before joining the pool.
 ;; run-task
-;; : (forall (task atom row) (-> Thread RoundKey task (Execute task atom row) TaskOutcome))
-;; : (-> Thread RoundKey Task Execute (Or Symbol (Pair Symbol TaskFailure)))
 ;; | doc m%
 ;;     A fresh batch and checkpoint window belong to this assignment. Share
 ;;     one continuation so both task failure and refused credit unwind dynamic
@@ -53,7 +52,7 @@
 ;;     ;; => (finished . candidates), transferring the bounded final tail
 ;;     ```
 ;;   %
-(def (run-task owner key task execute)
+(def (run-task owner key task (execute : :procedure))
   ;; Share one continuation between exception handling and refused credit.
   ;; Refused credit exits even if execute installs its own exception handler.
   (call/cc
@@ -89,8 +88,6 @@
            (cons 'finished (take-batch!))))))))
 
 ;; gerbil-ascent-run-actor-round!
-;; : (forall (task atom row) (-> RoundKey (List task) PositiveInteger (Execute task atom row) (Merge atom row) Cancel (Ready task) (Completed task) Void))
-;; : (-> RoundKey (List Task) PositiveInteger Execute Merge Cancel Ready Completed Void)
 ;; | doc m%
 ;;     Execute ready tasks with at most jobs workers. Execute receives a task,
 ;;     emit! and checkpoint!; merge and completion callbacks run only on the
@@ -106,14 +103,16 @@
 ;;     ;; => #!void after every assigned task and pool worker has finished
 ;;     ```
 ;;   %
-(def (gerbil-ascent-run-actor-round! key tasks jobs execute merge (canceled? (lambda () #f))
+(def (gerbil-ascent-run-actor-round! key (tasks : :list) jobs (execute : :procedure) (merge : :procedure)
+                                     (canceled? (lambda () #f))
                                      (ready? (lambda (_) #t))
                                      (completed! (lambda (_) (void))))
   (gerbil-ascent-run-actor-ready-round! key tasks jobs execute merge canceled? ready? completed! #f))
 
 ;; The optional queue is owned by the coordinator once the round starts.
 ;; It holds unique tasks from tasks, and returns #f when none is ready.
-(def (gerbil-ascent-run-actor-ready-round! key tasks jobs execute merge canceled? ready? completed! dequeue-ready!)
+(def (gerbil-ascent-run-actor-ready-round! key (tasks : :list) jobs (execute : :procedure) (merge : :procedure)
+                                           canceled? (ready? : :procedure) (completed! : :procedure) dequeue-ready!)
   (unless (and (exact-integer? jobs) (> jobs 0))
     (error "invalid ASCENT worker capacity" jobs))
   (let (result

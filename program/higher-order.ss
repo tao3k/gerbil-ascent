@@ -16,7 +16,7 @@
                  relational-scalar? relational-copy-rows relational-finite-rows relational-finite-source)
         (only-in :std/list/list delete-duplicates/hash take))
 
-(export relational-relation-type relational-arrow-type relational-type?
+(export relational-type relational-typed-term relational-relation-type relational-arrow-type relational-type?
         relational-type=? relational-type-height-expression
         relational-type-kind relational-type-left relational-type-right
         relational-typed-term-kind relational-typed-term-inputs relational-typed-term-data
@@ -38,18 +38,14 @@
 (defstruct typed-closure (parameter body environment) final: #t)
 
 ;; Own the domain spine; its scalar elements have stable equality and hashing.
-;; : (forall (a) (-> Integer [a] (Type [a])))
-;; : (-> Arity FiniteScalarDomain FiniteRelationType)
-(def (relational-relation-type arity atoms)
+(def (relational-relation-type arity atoms) => relational-type
   (unless (and (exact-integer? arity) (<= 0 arity 128)
                (list? atoms) (<= (length atoms) 4096)
                (andmap relational-scalar? atoms))
     (error "invalid finite relation type"))
   (make-relational-type 'relation arity (delete-duplicates/hash (map values atoms))))
 
-;; : (forall (a b) (-> (Type a) (Type b) (Type (-> a b))))
-;; : (-> FiniteType FiniteType FiniteArrowType)
-(def (relational-arrow-type input output)
+(def (relational-arrow-type input output) => relational-type
   (unless (and (relational-type? input) (relational-type? output))
     (error "invalid finite arrow type"))
   (make-relational-type 'arrow input output))
@@ -59,36 +55,35 @@
 ;;; The public descriptor exposes mutable domain spines. Build comparison
 ;;; indexes for this call only; equal ordered domains need no table at all.
 ;;; Keep the original length-and-support behavior even for mutated duplicates.
-;; : (-> ScalarDomain ScalarDomain Boolean)
-(def (same-domain-atoms? left right)
-  (and (= (length left) (length right))
-       (or (equal? left right)
-           (let (members (make-hash-table))
-             (for-each (lambda (atom) (hash-put! members atom #t)) right)
-             (andmap (lambda (atom) (and (hash-get members atom) #t)) left)))))
+(def (same-domain-atoms? (left : :list) (right : :list)) => :boolean
+  (if (and (= (length left) (length right))
+           (or (equal? left right)
+               (let (members (make-hash-table))
+                 (for-each (lambda (atom) (hash-put! members atom #t)) right)
+                 (andmap (lambda (atom) (and (hash-get members atom) #t)) left))))
+    #t #f))
 
-;; : (forall (a b) (-> a b Boolean))
-;; : (-> TypeCandidate TypeCandidate Boolean)
-(def (relational-type=? left right)
-  (and (relational-type? left) (relational-type? right)
-       (or (eq? left right)
-       (and (eq? (relational-type-kind left) (relational-type-kind right))
-       (case (relational-type-kind left)
-         ((relation)
-          (and (= (relational-type-left left) (relational-type-left right))
-               (same-domain-atoms? (relational-type-right left)
-                                   (relational-type-right right))))
-         ((arrow)
-          (and (relational-type=? (relational-type-left left) (relational-type-left right))
-               (relational-type=? (relational-type-right left) (relational-type-right right))))
-         (else #f))))))
+(def (relational-type=? left right) => :boolean
+  (if (and (relational-type? left) (relational-type? right)
+           (or (eq? left right)
+           (and (eq? (relational-type-kind left) (relational-type-kind right))
+           (case (relational-type-kind left)
+             ((relation)
+              (and (= (relational-type-left left) (relational-type-left right))
+                   (same-domain-atoms? (relational-type-right left)
+                                       (relational-type-right right))))
+             ((arrow)
+              (and (relational-type=? (relational-type-left left) (relational-type-left right))
+                   (relational-type=? (relational-type-right left) (relational-type-right right))))
+             (else #f)))))
+    #t #f))
 
 ;;; Copy validated finite types, preserving graph identity and canonical domains.
 ;;; The charge hook shares the compiler's actual expansion counter; public
 ;;; height analysis uses the same shape/cycle/depth admission without a counter.
-(def (finite-type-snapshotter charge!)
+(def (finite-type-snapshotter (charge! : :procedure))
   (let (copies (make-hash-table-eq))
-    (def (snapshot type path)
+    (def (snapshot type (path : :list))
       (charge!)
       (unless (and (relational-type? type) (not (memq type path)) (< (length path) 128))
         (error "invalid or cyclic finite type"))
@@ -107,9 +102,7 @@
 
 ;;; Type structure owns the finite lattice formulas. The arithmetic supplied
 ;;; by the caller either records expressions or saturates at a budget cap.
-;; : (forall (a) (-> (Type a) (-> SExpression SExpression SExpression) SExpression))
-;; : (-> FiniteType CardinalityPower Cardinality)
-(def (type-cardinality type power (cache (make-hash-table-eq)))
+(def (type-cardinality (type : relational-type) (power : :procedure) (cache (make-hash-table-eq)))
   (or (hash-get cache type)
       (let (value
             (case (relational-type-kind type)
@@ -120,9 +113,8 @@
               (else (error "unknown finite type"))))
         (hash-put! cache type value) value)))
 
-;; : (forall (a) (-> (Type a) (-> SExpression SExpression SExpression) (-> SExpression SExpression SExpression) SExpression))
-;; : (-> FiniteType CardinalityPower HeightProduct Height)
-(def (type-height type power multiply (cardinalities (make-hash-table-eq)) (heights (make-hash-table-eq)))
+(def (type-height type (power : :procedure) (multiply : :procedure)
+                  (cardinalities (make-hash-table-eq)) (heights (make-hash-table-eq)))
   (unless (relational-type? type) (error "expected finite type"))
   (or (hash-get heights type)
       (let (value
@@ -142,17 +134,14 @@
                (lambda (base exponent) (list 'expt base exponent))
                (lambda (left right) (list '* left right))))
 
-;; : (forall (a) (-> (Term [a]) (Type [a])))
-;; : (-> TypedRelationTerm FiniteRelationType)
 (def (relation-term-type term)
   (unless (and (relational-typed-term? term)
                (eq? (relational-type-kind (relational-typed-term-type term)) 'relation))
     (error "expected a typed relation"))
-  (relational-typed-term-type term))
+  (using (term :- relational-typed-term)
+    (relational-typed-term-type term)))
 
-;; : (forall (a b) (-> (Type [a]) (Type [b]) Boolean))
-;; : (-> FiniteRelationType FiniteRelationType Boolean)
-(def (same-domain? left right)
+(def (same-domain? (left : relational-type) (right : relational-type)) => :boolean
   (let ((a (relational-type-right left)) (b (relational-type-right right)))
     ;; This check formerly constructed two throwaway nullary type objects.
     ;; Retain left-to-right scalar/size admission, then compare canonical
@@ -161,16 +150,15 @@
                 (unless (and (list? atoms) (<= (length atoms) 4096)
                              (andmap relational-scalar? atoms))
                   (error "invalid finite relation type"))) (list a b))
-    (or (equal? a b)
-        (let ((seen-left (make-hash-table)) (seen-right (make-hash-table)))
-          (for-each (lambda (atom) (hash-put! seen-left atom #t)) a)
-          (for-each (lambda (atom) (hash-put! seen-right atom #t)) b)
-          (and (= (hash-length seen-left) (hash-length seen-right))
-               (andmap (lambda (atom) (and (hash-get seen-right atom) #t)) a))))))
+    (if (or (equal? a b)
+            (let ((seen-left (make-hash-table)) (seen-right (make-hash-table)))
+              (for-each (lambda (atom) (hash-put! seen-left atom #t)) a)
+              (for-each (lambda (atom) (hash-put! seen-right atom #t)) b)
+              (and (= (hash-length seen-left) (hash-length seen-right))
+                   (andmap (lambda (atom) (and (hash-get seen-right atom) #t)) a))))
+      #t #f)))
 
-;; : (forall (a) (-> (Type [a]) [[a]] Void))
-;; : (-> FiniteRelationType Rows Void)
-(def (check-domain! type rows (start 0) (width (relational-type-left type)))
+(def (check-domain! (type : relational-type) (rows : :list) (start 0) (width (relational-type-left type)))
   ;; Select membership once for the entire admitted segment. Small checks
   ;; retain the list path; large row batches amortize a local equality index.
   ;; Public domain spines are mutable: never retain this index across calls.
@@ -192,9 +180,7 @@
                     (walk (cdr rest) (- remaining 1)))))) rows))
 
 ;; Freeze caller-owned row spines and check every atom against the domain.
-;; : (forall (a) (-> Symbol (Type [a]) [[a]] (Term [a])))
-;; : (-> SourceName FiniteRelationType Rows TypedRelationTerm)
-(def (relational-typed-source name type rows)
+(def (relational-typed-source name type rows) => relational-typed-term
   (unless (and (symbol? name) (relational-type? type)
                (eq? (relational-type-kind type) 'relation))
     (error "invalid typed source"))
@@ -203,9 +189,7 @@
     (make-relational-typed-term type 'source [] (vector name owned))))
 
 ;; Invoke the builder once. Retain its descriptor and binder, not the callback.
-;; : (forall (a b) (-> (Type a) (-> (Term a) (Term b)) (Term (-> a b))))
-;; : (-> FiniteType DescriptorBuilder TypedFunctionTerm)
-(def (relational-typed-function input builder)
+(def (relational-typed-function input builder) => relational-typed-term
   (unless (and (relational-type? input) (procedure? builder))
     (error "invalid typed function builder"))
   (let* ((parameter (make-relational-typed-term input 'parameter [] #f))
@@ -214,9 +198,7 @@
     (make-relational-typed-term (relational-arrow-type input (relational-typed-term-type body))
                                 'function (list body) parameter)))
 
-;; : (forall (a b) (-> (Term (-> a b)) (Term a) (Term b)))
-;; : (-> TypedFunctionTerm TypedTerm TypedTerm)
-(def (relational-typed-apply function argument)
+(def (relational-typed-apply function argument) => relational-typed-term
   (unless (and (relational-typed-term? function) (relational-typed-term? argument)
                (eq? (relational-type-kind (relational-typed-term-type function)) 'arrow)
                (relational-type=? (relational-type-left (relational-typed-term-type function))
@@ -225,16 +207,12 @@
   (make-relational-typed-term (relational-type-right (relational-typed-term-type function))
                               'apply (list function argument) #f))
 
-;; : (forall (a) (-> (Term [a]) (Term [a]) (Term [a])))
-;; : (-> TypedRelationTerm TypedRelationTerm TypedRelationTerm)
-(def (relational-typed-union left right)
+(def (relational-typed-union left right) => relational-typed-term
   (let ((lt (relation-term-type left)) (rt (relation-term-type right)))
     (unless (relational-type=? lt rt) (error "typed union signature mismatch"))
     (make-relational-typed-term lt 'union (list left right) #f)))
 
-;; : (forall (a) (-> (Term [a]) (Term [a]) Integer Integer (Term [a])))
-;; : (-> TypedRelationTerm TypedRelationTerm Column Column TypedRelationTerm)
-(def (relational-typed-join left right left-key right-key)
+(def (relational-typed-join left right left-key right-key) => relational-typed-term
   (let ((lt (relation-term-type left)) (rt (relation-term-type right)))
     (unless (and (same-domain? lt rt)
                  (exact-integer? left-key) (<= 0 left-key) (< left-key (relational-type-left lt))
@@ -245,9 +223,7 @@
                                (relational-type-right lt))
      'join (list left right) (vector left-key right-key))))
 
-;; : (forall (a) (-> (Term [a]) [Integer] (Term [a])))
-;; : (-> TypedRelationTerm Columns TypedRelationTerm)
-(def (relational-typed-project input columns)
+(def (relational-typed-project input columns) => relational-typed-term
   (let (type (relation-term-type input))
     (unless (and (list? columns)
                  (andmap (lambda (column) (and (exact-integer? column) (<= 0 column)
@@ -257,18 +233,14 @@
      (relational-relation-type (length columns) (relational-type-right type))
      'project (list input) (map values columns))))
 
-;; : (forall (a) (-> (Term [a]) Integer a (Term [a])))
-;; : (-> TypedRelationTerm Column Scalar TypedRelationTerm)
-(def (relational-typed-select-eq input column value)
+(def (relational-typed-select-eq input column value) => relational-typed-term
   (let (type (relation-term-type input))
     (unless (and (exact-integer? column) (<= 0 column) (< column (relational-type-left type))
                  (member value (relational-type-right type)))
       (error "typed selection outside declared domain/signature"))
     (make-relational-typed-term type 'select-eq (list input) (vector column value))))
 
-;; : (forall (a b) (-> (Term [a]) (Type [b]) [(Tuple [a] [b])] (Term [b])))
-;; : (-> TypedRelationTerm FiniteRelationType FiniteMapping TypedRelationTerm)
-(def (relational-typed-flatmap input output-type entries)
+(def (relational-typed-flatmap input output-type entries) => relational-typed-term
   (let ((it (relation-term-type input)))
     (unless (and (relational-type? output-type)
                  (eq? (relational-type-kind output-type) 'relation))
@@ -280,9 +252,7 @@
       (check-domain! output-type table width)
       (make-relational-typed-term output-type 'flatmap (list input) (vector width table)))))
 
-;; : (forall (a) (-> (Term (-> a a)) (Term a)))
-;; : (-> TypedEndofunctionTerm TypedTerm)
-(def (relational-typed-fix function)
+(def (relational-typed-fix function) => relational-typed-term
   (unless (and (relational-typed-term? function)
                (eq? (relational-type-kind (relational-typed-term-type function)) 'arrow))
     (error "typed fix requires a function descriptor"))
@@ -316,7 +286,7 @@
       (when (> steps expansion-limit) (error "typed normalization budget exceeded")))
     (def snapshot-type (finite-type-snapshotter charge!))
     (def collected-types (make-hash-table-eq))
-    (def (collect-type-atoms! type)
+    (def (collect-type-atoms! (type :- relational-type))
       (unless (hash-get collected-types type)
         (hash-put! collected-types type #t)
         (case (relational-type-kind type)
@@ -331,7 +301,7 @@
     ;; passed admission. Identity binds frozen types/children; structural data
     ;; equality binds caller row/column spines to their admitted owned copy.
     ;; Parameters always enter the constructor's lexical binding check.
-    (def (checked-copy node type kind inputs data)
+    (def (checked-copy (node :- relational-typed-term) (type :- relational-type) (kind : :symbol) (inputs : :list) data)
       (let (owned (hash-get term-copies node))
         (and owned (not (eq? kind 'parameter))
              (with ((relational-typed-term prior-type prior-kind prior-inputs prior-data) owned)
@@ -342,7 +312,7 @@
                     owned)))))
     ;; Reconstruction owns constructor contracts; traversal owns lexical
     ;; admission, path checks and per-occurrence accounting before any reuse.
-    (def (rebuild-term node scope type kind inputs data)
+    (def (rebuild-term (node :- relational-typed-term) (scope : :list) (type :- relational-type) (kind : :symbol) (inputs : :list) data)
       (case kind
         ((parameter)
          (let (binding (assq node scope))
@@ -428,12 +398,12 @@
     ;; Unroll from bottom for the full conservative height, never until an
     ;; observed sample happens to agree. All arithmetic saturates before huge
     ;; function-space cardinalities can allocate enormous exact integers.
-    (def (bounded-height type)
+    (def (bounded-height (type :- relational-type))
       (let (cap (+ expansion-limit 1))
         (type-height type
                      (lambda (base exponent) (relational-capped-power cap base exponent))
                      (lambda (left right) (relational-capped-product cap left right)))))
-    (def (bottom-term type)
+    (def (bottom-term (type :- relational-type))
       (case (relational-type-kind type)
         ((relation)
          (let (name (gensym 'typed-bottom))
@@ -442,7 +412,7 @@
         ((arrow) (relational-typed-function
                   (relational-type-left type)
                   (lambda (_) (bottom-term (relational-type-right type)))))))
-    (def (lower node environment)
+    (def (lower node (environment : :list))
       (charge!)
       (unless (relational-typed-term? node) (error "invalid typed term"))
       (with ((relational-typed-term type kind inputs data) node)

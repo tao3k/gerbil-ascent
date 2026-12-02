@@ -13,7 +13,7 @@
                  source-row-indexes-bind!)
         (only-in "component-worker.ss" gerbil-ascent-component-snapshot gerbil-ascent-run-positive-component!)
         (only-in "actor-round.ss" gerbil-ascent-run-actor-ready-round!))
-(export gerbil-ascent-positive-components gerbil-ascent-compile-positive-components
+(export actor-source-index gerbil-ascent-positive-components gerbil-ascent-compile-positive-components
         gerbil-ascent-component-mode? gerbil-ascent-run-positive-components!
         positive-component-id positive-component-members positive-component-rules positive-component-predecessors)
 
@@ -24,17 +24,13 @@
 ;; Collect just the new prefix, in chronological order for native extension.
 ;; The exact owned suffix must match; sizes and row equality alone cannot
 ;; certify a replacement or a return to an earlier admitted source.
-;; : (forall (r) (-> [r] Integer [r] (Maybe [r])))
-;; : (-> Rows SignedRowDifference Rows (Maybe ChronologicalRows))
-(def (actor-source-additions rows count prior)
+(def (actor-source-additions (rows : :list) (count : :fixnum) (prior : :list))
   (let scan ((rest rows) (left count) (chronological []))
     (if (<= left 0)
       (and (zero? left) (eq? rest prior) chronological)
       (scan (cdr rest) (- left 1) (cons (car rest) chronological)))))
 
-;; : (forall (i r p) (-> (Vector (Maybe i)) Natural [r] Natural p i))
-;; : (-> RetainedSourceIndexes RelationOrdinal Rows Natural IndexProvider ActorSourceIndex)
-(def (prepare-actor-source-index! retained position rows size provider)
+(def (prepare-actor-source-index! (retained : :vector) (position : :fixnum) (rows : :list) (size : :fixnum) provider)
   (let (current (vector-ref retained position))
     (if (and current (eq? rows (vector-ref (actor-source-index-rows current) 0)))
       current
@@ -65,11 +61,9 @@
 
 ;; The reader cache is local to this run and dies before source recycling.
 ;; The last atom avoids a descriptor-table lookup in a repeated inner join.
-;; : (forall (i r p a f t) (-> (Vector (Maybe i)) (Vector [r]) (Vector Natural) (Vector p) (-> a f t [r])))
-;; : (-> RetainedSourceIndexes RowsVector Sizes IndexProviders (-> Atom Frame Terms Rows))
-(def (actor-source-reader retained initial sizes providers)
+(def (actor-source-reader (retained : :vector) (initial : :vector) (sizes : :vector) (providers : :vector)) => :procedure
   (let ((readers (make-hash-table-eq)) (last-atom #f) (last-reader #f))
-    (def (bind! atom)
+    (def (bind! (atom : :vector))
       (let* ((position (vector-ref atom 0))
              (size (vector-ref sizes position))
              (rows (vector-ref initial position)))
@@ -95,8 +89,6 @@
           (reader frame terms))))))
 
 ;; gerbil-ascent-run-positive-components!
-;; : (forall (a s r m c i) (-> a s r PositiveInteger m c Boolean (Maybe i) Boolean Void))
-;; : (-> Analysis ProgramSchema Rows Workers Merge Canceled Boolean (Maybe SourceIndexes) Boolean Void)
 ;; | doc m%
 ;;     Coordinate projected SCCs against a private tentative frontier. Each ready
 ;;     assignment receives its own root/size vectors, with persistent row roots.
@@ -115,9 +107,10 @@
 ;;     ;; => closes required SCCs or drains workers before raising failure
 ;;     ```
 ;;   %
-(def (gerbil-ascent-run-positive-components! analysis schema initial workers merge canceled?
-                                               (scalar-source-owner? #f) (retained-source-indexes #f)
-                                               (worker-membership? #f))
+(def (gerbil-ascent-run-positive-components! (analysis : :vector) (schema : :vector) (initial : :vector)
+                                             (workers : :fixnum) (merge : :procedure) canceled?
+                                             (scalar-source-owner? #f) (retained-source-indexes #f)
+                                             (worker-membership? #f))
   (let* ((components (gerbil-ascent-positive-components analysis))
          (frontier (vector-copy initial))
          (sizes (vector-map length frontier))

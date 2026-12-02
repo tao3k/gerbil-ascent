@@ -26,7 +26,7 @@
 ;;     ;; => one invocation-owned rule plan, with no evaluated body rows
 ;;     ```
 ;;   %
-(def (prepare-finite-rule rule resolve levels)
+(def (prepare-finite-rule (rule : :vector) (resolve : :procedure) (levels : :list))
   (with (#(head body _) rule)
     (let (known (make-hash-table-eq size: (length body)))
       (make-finite-rule (resolve (car head)) (prepare-grounding-head head)

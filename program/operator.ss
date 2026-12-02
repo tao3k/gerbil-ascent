@@ -55,9 +55,9 @@
 ;;; Procedure identity proves that no supplied constructor observes children
 ;;; before root admission. Derived receivers with any custom stage keep the
 ;;; ordinary immediate contracts and their callback/error order.
-;; : (forall (c d p r) (-> c d p p (-> (-> r) r) (-> (-> r) r)))
-;; : (-> RelationConstructor RuleConstructor RootConstructor RootConstructor RootReceiver RootReceiver)
-(def (publication-constructor make-relation make-rule terminal canonical receive)
+(def (publication-constructor (make-relation : :procedure) (make-rule : :procedure)
+                              (terminal : :procedure) (canonical : :procedure)
+                              (receive : :procedure)) => :procedure
   (if (and (eq? make-relation gerbil-ascent-relation)
            (eq? make-rule gerbil-ascent-rule) (eq? terminal canonical))
     receive

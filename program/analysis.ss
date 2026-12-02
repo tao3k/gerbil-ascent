@@ -34,8 +34,7 @@
 ;;; Keep the SDK HashTable adapter and the same lock on primitive operations.
 ;;; Primitive table access owns its lock. Declaration inspection and caller
 ;;; builders stay outside critical sections; failed builds publish nothing.
-;; : (-> Program Relations Rules (-> Analysis) Analysis)
-(def (gerbil-ascent-program-analysis program relations rules build)
+(def (gerbil-ascent-program-analysis program (relations : :list) (rules : :list) (build : :procedure))
   (let (cached (hash-get +program-analysis-cache+ program))
     (if (and cached
              (eq? relations (vector-ref cached 0))
@@ -47,8 +46,7 @@
 
 ;;; Schema cache keys include declaration identity, so replacing relations
 ;;; cannot reuse old names, arities, or provider dispatch slots.
-;; : (-> Program Relations ProgramSchema)
-(def (gerbil-ascent-program-schema program relations)
+(def (gerbil-ascent-program-schema program (relations : :list))
   (let (cached (hash-get +program-schema-cache+ program))
     (if (and cached (eq? relations (vector-ref cached 0)))
       cached
@@ -111,40 +109,44 @@
           fresh)))))
 
 
-;; : (-> RelationDeclarations Boolean)
-(def (gerbil-ascent-stable-scalar-schema? relations)
+(def (gerbil-ascent-stable-scalar-schema? relations) => :boolean
   ;; Only trusted scalar field predicates certify stable equality without
   ;; scanning unchecked source values or invoking user code.
-  (andmap
-   (lambda (relation)
-     (let (predicates (.ref relation 'field-predicates))
-       (and (or (zero? (.ref relation 'arity)) (pair? predicates))
-            (andmap (lambda (predicate)
-                      (or (eq? predicate relational-scalar?) (eq? predicate exact-integer?)))
-                    predicates))))
-   relations))
+  (using (relations :- :list)
+    (if (andmap
+         (lambda (relation)
+           (let (predicates (.ref relation 'field-predicates))
+             (and (or (zero? (.ref relation 'arity)) (pair? predicates))
+                  (andmap (lambda (predicate)
+                            (or (eq? predicate relational-scalar?) (eq? predicate exact-integer?)))
+                          predicates))))
+         relations)
+      #t #f)))
 
-;; : (-> Program Analysis StorageProviders IndexProviders LatticeJoins Boolean)
-(def (gerbil-ascent-scalar-set-plans? program analysis storage-providers index-providers lattice-joins)
-  (and (gerbil-ascent-update-eligible? program)
-       (andmap (lambda (plans)
-                 (andmap (lambda (rule) (gerbil-ascent-pure-positive-plan? (vector-ref rule 5)))
-                         plans))
-               (vector->list (vector-ref analysis 5)))
-       (andmap gerbil-ascent-canonical-set-storage-provider? (vector->list storage-providers))
-       (andmap gerbil-ascent-canonical-hash-index-provider? (vector->list index-providers))
-       (andmap not (vector->list lattice-joins))))
+(def (gerbil-ascent-scalar-set-plans? program analysis storage-providers index-providers lattice-joins) => :boolean
+  (using ((analysis :- :vector) (storage-providers :- :vector)
+          (index-providers :- :vector) (lattice-joins :- :vector))
+    (if (and (gerbil-ascent-update-eligible? program)
+             (andmap (lambda (plans)
+                       (andmap (lambda (rule) (gerbil-ascent-pure-positive-plan? (vector-ref rule 5)))
+                               plans))
+                     (vector->list (vector-ref analysis 5)))
+             (andmap gerbil-ascent-canonical-set-storage-provider? (vector->list storage-providers))
+             (andmap gerbil-ascent-canonical-hash-index-provider? (vector->list index-providers))
+             (andmap not (vector->list lattice-joins)))
+      #t #f)))
 
-;; : (-> RulePlans Boolean)
-(def (gerbil-ascent-positive-rule-plans? rule-plans)
-  (andmap (lambda (rule)
-            (andmap (lambda (clause) (eq? (vector-ref clause 0) 'atom))
-                    (vector-ref rule 1)))
-          rule-plans))
+(def (gerbil-ascent-positive-rule-plans? rule-plans) => :boolean
+  (using (rule-plans :- :list)
+    (if (andmap (lambda (rule)
+                  (andmap (lambda (clause) (eq? (vector-ref clause 0) 'atom))
+                          (vector-ref rule 1)))
+                rule-plans)
+      #t #f)))
 
 
-;; : (-> Analysis Natural NameResolver SourceNames AffectedRelations)
-(def (gerbil-ascent-static-prefix-affected analysis count position-of sources)
+(def (gerbil-ascent-static-prefix-affected (analysis : :vector) (count : :fixnum)
+                                           (position-of : :procedure) (sources : :list))
   (let (affected (make-vector count #f))
     (for-each (lambda (name) (vector-set! affected (position-of name) #t)) sources)
     (gerbil-ascent-graph-close! (vector-ref analysis 6) affected)

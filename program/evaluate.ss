@@ -70,8 +70,8 @@
                                      (measure-rule-times? #f) (plan-error #f) (reuse #f))
   (%make-engine program #t analysis schema measure-rule-times? plan-error reuse))
 
-(def (gerbil-ascent-make-updated-engine-state previous candidate completed
-           analysis schema measure-rule-times? (source-cut #f) (publication #f))
+(def (gerbil-ascent-make-updated-engine-state (previous : :vector) candidate completed
+           (analysis : :vector) (schema : :vector) measure-rule-times? (source-cut #f) (publication #f))
   (gerbil-ascent-make-engine-state candidate analysis schema measure-rule-times? #f
     (gerbil-ascent-prepare-session-reuse previous candidate completed analysis source-cut publication)))
 
@@ -86,8 +86,6 @@
 ;;; analysis/schema values never share evaluation-local relation state.
 
 ;; gerbil-ascent-make-updated-engine
-;; : (forall (p r a s c o e) (-> (Vector (SourceLog r)) p r a s Boolean (Maybe c) (Maybe o) e))
-;; : (-> SourceLogVector Program EvaluationResult Analysis Schema Boolean (Maybe SourceSnapshot) (Maybe OwnedPublication) Engine)
 ;; | doc m%
 ;;     Build a retained update engine after admitting the completed closure.
 ;;     Unsupported reuse falls back to a fresh evaluation of accepted sources.
@@ -102,8 +100,9 @@
 ;;     ;; => a retained engine; completed must have finished
 ;;     ```
 ;;   %
-(def (gerbil-ascent-make-updated-engine previous candidate completed
-                                      analysis schema measure-rule-times? (source-cut #f) (publication #f))
+(def (gerbil-ascent-make-updated-engine (previous : :vector) candidate completed
+                                      (analysis : :vector) (schema : :vector)
+                                      measure-rule-times? (source-cut #f) (publication #f))
   (gerbil-ascent-make-engine
    candidate #t analysis schema measure-rule-times? #f
    (gerbil-ascent-prepare-session-reuse previous candidate completed analysis source-cut publication)))
@@ -186,14 +185,16 @@
               (unless slot (error "unknown ASCENT relation" name))
               (- slot 1)))))
       (def indexed-rows (row-indexes-rows indexes))
-      (def (callback-rows atom environment use-delta? slot-terms)
+      (def (callback-rows (atom : :vector) environment use-delta? slot-terms)
         (indexed-rows atom environment use-delta? slot-terms #t))
-      (def (compiled-provider-rows atom environment use-delta? slot-terms)
+      (def (compiled-provider-rows (atom : :vector) environment use-delta? slot-terms)
         (indexed-rows atom environment use-delta? slot-terms #t #t))
-      (def (view-relation? index)
-        (gerbil-ascent-view-relation? (vector-ref storage-providers index)
-                                     (vector-ref index-providers index)))
-      (def (commit-view! index frontier)
+      (def (view-relation? index) => :boolean
+        (using (index :- :fixnum)
+          (if (gerbil-ascent-view-relation? (vector-ref storage-providers index)
+                                            (vector-ref index-providers index))
+            #t #f)))
+      (def (commit-view! (index : :fixnum) frontier)
         (gerbil-ascent-commit-view! index (vector-ref storage-states index) frontier
           all delta all-size delta-size all-version delta-version
           (vector-ref names index) (cons view-generation source-count)
@@ -393,7 +394,7 @@
                             defer-result?)))
               (set! owned-publication publication)
               (set! last-result result))))
-        (def (deadline-jiffy duration)
+        (def (deadline-jiffy (duration : :integer))
           (+ (current-jiffy)
              (quotient (* duration (jiffies-per-second)) 1000000000)))
         (def (run-retained! (deadline #f))
@@ -426,7 +427,7 @@
                 (use-scalar-source-indexes? (and scalar-actor-cut?
                                                  (not (current-ascent-execution-control))))
                 (use-worker-membership? (and scalar-actor-cut? retain-actor-output?)))
-            (def (admit-stored! index pending-table stored)
+            (def (admit-stored! (index : :fixnum) pending-table stored)
               (unless (and (list? stored)
                            (= (length stored) (vector-ref arity index)))
                 (error "invalid ASCENT storage provider row" stored))
@@ -446,7 +447,7 @@
                 (set! pending-count (+ pending-count 1))
                 (vector-set! pending index
                   (cons stored (vector-ref pending index)))))
-            (def (emit-row! atom row)
+            (def (emit-row! (atom : :vector) row)
               (ascent-execution-checkpoint! 1 0)
               (let* ((index (vector-ref atom 0))
                      (pending-table
@@ -528,7 +529,7 @@
           (when (<= stratum highest-stratum)
             (let ((active-rules (vector-ref active-by-stratum stratum))
                   (active? #t) (round (if resume-stratum resume-round 0)))
-            (def (commit! index)
+            (def (commit! (index : :fixnum))
                 (def old-tail
                   (and checked-scalar-fields? scalar-set-plans?
                        (not (current-ascent-execution-control))
@@ -781,7 +782,7 @@
                        (let (affected (gerbil-ascent-static-prefix-affected analysis count
                                         position-of (static-prefix-cache-sources cache)))
                          (lambda (index) (and (not first-run?) (not (vector-ref affected index))))))))
-            (def (replay-source! mode index rows)
+            (def (replay-source! (mode : :symbol) (index : :fixnum) (rows : :list))
               ;; Both eager update forms prepare and solve before adoption.
               ;; Replacement recounts the complete prospective sources: failed
               ;; incremental admission may have advanced source-count without
@@ -808,7 +809,7 @@
                   (set! dirty? #f)
                   (set! owned-publication #f)
                   (set! last-result result))))
-            (def (append-set-source! index row)
+            (def (append-set-source! (index : :fixnum) (row : :list))
               ;; A Set source is buffered in its persistent recovery log; the
               ;; fixed-point boundary admits the whole batch exactly once.
               (when (> (+ source-materialized-count derived-count
@@ -949,7 +950,7 @@
                 (gerbil-ascent-check-replacement-rows!
                  name rows width (vector-ref field-checkers index))
                 (replay-source! 'replace index rows)))
-            (def (static-prefix-single-delta prefix suffix)
+            (def (static-prefix-single-delta (prefix : :fixnum) (suffix : :fixnum))
               (and (zero? (vector-ref delta-size prefix))
                    (= (vector-ref delta-size suffix) 1)
                    (let (rows (vector-ref delta suffix))

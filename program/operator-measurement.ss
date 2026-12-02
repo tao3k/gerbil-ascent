@@ -15,18 +15,17 @@
 ;;; A measured run keeps counters local to its dynamic extent. Join probes
 ;;; count candidate row pairs before equality; fix counts body evaluations.
 ;;; These counts are not a cost model for index lookups or native rule plans.
-;; : (forall (result ...) (-> (-> (values result ...)) RelationalOpMeasurement))
-;; : (-> Thunk RelationalOpMeasurement)
 (def (relational-op-measure thunk)
   (unless (procedure? thunk)
     (error "operator measurement requires a thunk" thunk))
-  (let (meter (vector 0 0))
-    (parameterize ((current-relational-op-meter meter))
-      (call-with-values
-       thunk
-       (lambda results
-         (make-relational-op-measurement
-          results (vector-ref meter 0) (vector-ref meter 1)))))))
+  (using (thunk :- :procedure)
+    (let (meter (vector 0 0))
+      (parameterize ((current-relational-op-meter meter))
+        (call-with-values
+         thunk
+         (lambda results
+           (make-relational-op-measurement
+            results (vector-ref meter 0) (vector-ref meter 1))))))))
 
 (def (relational-op-count-join!)
   (let (meter (current-relational-op-meter))

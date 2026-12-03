@@ -2,20 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :gerbil-ascent/candidate/datum
+(import (only-in "datum.ss"
                  reasoning-bounded-data? candidate-copy-pairs)
-        (only-in :gerbil-ascent/candidate/program scalar?)
-        (only-in :gerbil-ascent/candidate/checked-program
+        (only-in "program.ss" scalar?)
+        (only-in "checked-program.ss"
                  reasoning-receipt-bound? reasoning-receipt-status
                  reasoning-receipt-query reasoning-receipt-rows))
-(export reasoning-compare-rows reasoning-compare-attempts reasoning-feedback?
+(export reasoning-feedback reasoning-compare-rows reasoning-compare-attempts reasoning-feedback?
         reasoning-feedback-status reasoning-feedback-reason
         reasoning-feedback-missing reasoning-feedback-extra)
 
 ;;; Detached finite observations, never a proof of intended meaning.
 (defstruct reasoning-feedback (status reason missing extra) final: #t)
 
-(def (refuse-feedback reason)
+(def (refuse-feedback (reason : :symbol)) => reasoning-feedback
   (make-reasoning-feedback 'inconclusive reason [] []))
 
 (def (receipt-feedback-reason snapshot candidate receipt)
@@ -29,7 +29,7 @@
 ;;; stale content and malformed references cannot become a semantic pass.
 ;;; The reference must use the receipt's full query tuple, including constants.
 ;;; Its authority and interpretation remain the caller's responsibility.
-(def (reasoning-compare-rows snapshot candidate receipt expected)
+(def (reasoning-compare-rows snapshot candidate receipt expected) => reasoning-feedback
   (let (reason (receipt-feedback-reason snapshot candidate receipt))
     (if reason (refuse-feedback reason)
         (compare-qualified-rows receipt expected))))
@@ -40,7 +40,7 @@
 ;;; A gold program is caller supplied: agreement does not establish its intent
 ;;; fidelity, source completeness or proof validity.
 (def (reasoning-compare-attempts snapshot candidate receipt
-                                 reference-candidate reference-receipt)
+                                 reference-candidate reference-receipt) => reasoning-feedback
   (let (reason (receipt-feedback-reason snapshot candidate receipt))
     (cond
      (reason (refuse-feedback reason))
@@ -54,7 +54,7 @@
      (else (compare-qualified-rows receipt
                                    (reasoning-receipt-rows reference-receipt))))))
 
-(def (compare-qualified-rows receipt expected)
+(def (compare-qualified-rows receipt expected) => reasoning-feedback
   (cond
    ((not (and (reasoning-bounded-data? expected 16384 128)
               (list? expected)
@@ -66,7 +66,7 @@
    (else
     (let ((actual-set (make-hash-table)) (expected-set (make-hash-table))
           (actual []) (wanted []))
-      (def (insert rows table)
+      (def (insert (rows : :list) (table :~ hash-table?))
         (let (unique [])
           (for-each (lambda (row)
                       (unless (hash-get table row)

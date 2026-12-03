@@ -25,65 +25,74 @@
         (cons 'even? even?) (cons 'odd? odd?) (cons 'zero? zero?)
         (cons 'positive? positive?) (cons 'negative? negative?)))
 (def syntax-names '(and or if quote))
-(def (literal? value)
-  (or (number? value) (string? value) (boolean? value)
-      (match value (['quote datum] (or (symbol? datum) (number? datum)
-                                     (string? datum) (boolean? datum))) (_ #f))))
+(def (literal? value) => :boolean
+  (if (or (number? value) (string? value) (boolean? value)
+          (match value (['quote datum] (or (symbol? datum) (number? datum)
+                                         (string? datum) (boolean? datum))) (_ #f)))
+    #t #f))
 (def (literal value) (match value (['quote datum] datum) (_ value)))
-(def (term? value)
-  (or (symbol? value) (literal? value)
-      (match value (['lit datum] (literal? datum)) (_ #f))))
-(def (atom? value)
-  (and (list? value) (pair? value) (symbol? (car value)) (andmap term? (cdr value))))
-(def (heads? value)
-  (or (atom? value) (and (list? value) (pair? value) (andmap atom? value))))
-(def (operator-arity? operator operands)
+(def (term? value) => :boolean
+  (if (or (symbol? value) (literal? value)
+          (match value (['lit datum] (literal? datum)) (_ #f)))
+    #t #f))
+(def (atom? value) => :boolean
+  (if (and (list? value) (pair? value) (symbol? (car value)) (andmap term? (cdr value)))
+    #t #f))
+(def (heads? value) => :boolean
+  (if (or (atom? value) (and (list? value) (pair? value) (andmap atom? value)))
+    #t #f))
+(def (operator-arity? (operator : :symbol) (operands : :list)) => :boolean
   (if (memq operator '(not even? odd? zero? positive? negative?))
-    (= (length operands) 1) (= (length operands) 2)))
-(def (expression? value inputs)
-  (cond ((symbol? value) (and (memq value inputs) #t))
-        ((literal? value) #t)
-        (else
-         (match value
-           ([operator . operands]
-            (and (list? operands)
-                 (or (memq operator '(and or))
-                     (and (assq operator operators) (operator-arity? operator operands)))
-                 (andmap (cut expression? <> inputs) operands)))
-           (_ #f)))))
-(def (guard? inputs expression)
-  (and (list? inputs) (<= (length inputs) +closed-guard-arity+) (andmap symbol? inputs)
-       (= (length inputs) (length (delete-duplicates/hash inputs)))
-       (not (ormap (lambda (name) (or (assq name operators) (memq name syntax-names))) inputs))
-       (expression? expression inputs)))
-(def (clause? clause)
-  (match clause
-    (['not atom] (atom? atom))
-    (['if inputs expression] (guard? inputs expression))
-    (_ (and (atom? clause)
-            (not (memq (car clause) '(not if guard bind let for if-let match aggregate)))))))
-(def (column? column)
-  (match column
-    ([name predicate] (and (symbol? name)
-      (memq predicate '(symbol? integer? exact-integer? boolean? string?))))
-    (_ #f)))
-(def (declaration? declaration)
-  (match declaration
-    (['relation name columns]
-     (and (symbol? name) (list? columns) (andmap column? columns)))
-    ([head '<-- . body]
-     (and (heads? head) (list? body) (pair? body) (andmap clause? body)))
-    (_ #f)))
-(def (part? form)
-  (and (list? form) (pair? form) (memq (car form) '(ascent ascent-fragment))
-       (andmap declaration? (cdr form))))
+    (if (= (length operands) 1) #t #f)
+    (if (= (length operands) 2) #t #f)))
+(def (expression? value (inputs : :list)) => :boolean
+  (if (cond ((symbol? value) (and (memq value inputs) #t))
+            ((literal? value) #t)
+            (else
+             (match value
+               ([operator . operands]
+                (and (list? operands)
+                     (or (memq operator '(and or))
+                         (and (assq operator operators) (operator-arity? operator operands)))
+                     (andmap (cut expression? <> inputs) operands)))
+               (_ #f))))
+    #t #f))
+(def (guard? inputs expression) => :boolean
+  (if (and (list? inputs) (<= (length inputs) +closed-guard-arity+) (andmap symbol? inputs)
+           (= (length inputs) (length (delete-duplicates/hash inputs)))
+           (not (ormap (lambda (name) (or (assq name operators) (memq name syntax-names))) inputs))
+           (expression? expression inputs))
+    #t #f))
+(def (clause? clause) => :boolean
+  (if (match clause
+        (['not atom] (atom? atom))
+        (['if inputs expression] (guard? inputs expression))
+        (_ (and (atom? clause)
+                (not (memq (car clause) '(not if guard bind let for if-let match aggregate))))))
+    #t #f))
+(def (column? column) => :boolean
+  (if (match column
+        ([name predicate] (and (symbol? name)
+          (memq predicate '(symbol? integer? exact-integer? boolean? string?))))
+        (_ #f))
+    #t #f))
+(def (declaration? declaration) => :boolean
+  (if (match declaration
+        (['relation name columns]
+         (and (symbol? name) (list? columns) (andmap column? columns)))
+        ([head '<-- . body]
+         (and (heads? head) (list? body) (pair? body) (andmap clause? body)))
+        (_ #f))
+    #t #f))
+(def (part? form) => :boolean
+  (if (and (list? form) (pair? form) (memq (car form) '(ascent ascent-fragment))
+           (andmap declaration? (cdr form)))
+    #t #f))
 
 ;;; Resolve a validated association once; missing keys keep the original cdr error.
-;; : (forall (k v) (-> k [(Pair k v)] v))
-;; : (-> BindingName Associations BoundValue)
-(def (association-value name bindings) (cdr (assq name bindings)))
+(def (association-value (name : :symbol) (bindings : :list)) (cdr (assq name bindings)))
 
-(def (compile-expression value bindings)
+(def (compile-expression value (bindings : :list)) => :procedure
   (cond ((symbol? value)
          (let (index (association-value value bindings)) (lambda (arguments) (list-ref arguments index))))
         ((literal? value) (let (datum (literal value)) (lambda (_) datum)))
@@ -110,7 +119,7 @@
         ((symbol? value) (gerbil-ascent-variable value))
         (else (gerbil-ascent-literal
                (literal (match value (['lit datum] datum) (_ value)))))))
-(def (lower-atom atom)
+(def (lower-atom (atom : :pair))
   (gerbil-ascent-atom (car atom) (map lower-term (cdr atom))))
 
 ;; Generate actual fixed calling shapes at build time. Unknown wider shapes
@@ -126,10 +135,10 @@
        (datum->syntax #'name
          `(begin
             (def ,(syntax->datum #'bound-name) ,maximum)
-            (def (,(syntax->datum #'name) evaluate count)
+            (def (,(syntax->datum #'name) (evaluate : :procedure) (count : :fixnum))
               (case count ,@cases (else (error "unrecognized closed guard arity" count))))))))))
 (def-guard-factory +closed-guard-arity+ make-guard-procedure 32)
-(def (lower-clause clause)
+(def (lower-clause (clause : :pair))
   (match clause
     (['not atom] (gerbil-ascent-negation (car atom) (map lower-term (cdr atom))))
     (['if inputs expression]
@@ -138,32 +147,34 @@
        (hash-put! +closed-guards+ procedure (copy-expression (list inputs expression)))
        (gerbil-ascent-guard inputs procedure)))
     (_ (lower-atom clause))))
-(def (predicate name)
+(def (predicate (name : :symbol))
   (case name
     ((symbol?) symbol?) ((integer?) integer?) ((exact-integer?) exact-integer?)
     ((boolean?) boolean?) ((string?) string?)))
-(def (lower-relation declaration)
+(def (lower-relation (declaration : :pair))
   (let (columns (caddr declaration))
     (gerbil-ascent-relation (cadr declaration) (length columns) []
       gerbil-ascent-hash-index-provider gerbil-ascent-set-storage-provider
       (map (lambda (column) (predicate (cadr column))) columns))))
-(def (lower-rule declaration)
+(def (lower-rule (declaration : :pair))
   (let (head (car declaration))
     (gerbil-ascent-rule (map lower-atom (if (atom? head) [head] head))
                        (map lower-clause (cddr declaration)))))
-(def (lower-part form)
+(def (lower-part (form : :pair))
   ;; Match the macro's final constructor order: all relations, then all rules.
   (let* ((relations (map lower-relation (filter (lambda (d) (eq? (car d) 'relation)) (cdr form))))
          (rules (map lower-rule (filter (lambda (d) (not (eq? (car d) 'relation))) (cdr form)))))
     (if (eq? (car form) 'ascent)
       (gerbil-ascent-program relations rules)
       (gerbil-ascent-fragment relations rules))))
-(def (ascent-closed-dsl-core-name? name)
-  (or (assq name operators) (memq name syntax-names)
-      (memq name '(symbol? integer? exact-integer? boolean? string?
-                   ascent ascent-fragment relation lattice macro fact facts include
-                   bounds index storage define-program sources outputs explain lit))))
-(def (ascent-closed-dsl-forms? forms) (andmap part? forms))
-(def (ascent-closed-dsl-parts forms)
+(def (ascent-closed-dsl-core-name? name) => :boolean
+  (if (or (assq name operators) (memq name syntax-names)
+          (memq name '(symbol? integer? exact-integer? boolean? string?
+                       ascent ascent-fragment relation lattice macro fact facts include
+                       bounds index storage define-program sources outputs explain lit)))
+    #t #f))
+(def (ascent-closed-dsl-forms? forms) => :boolean
+  (if (andmap part? forms) #t #f))
+(def (ascent-closed-dsl-parts (forms : :list))
   ;; Never catch execution errors and retry the macro route after partial work.
   (and (ascent-closed-dsl-forms? forms) (map lower-part forms)))

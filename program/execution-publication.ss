@@ -4,23 +4,19 @@
 (import :gerbil-ascent/core/relation-view
         (only-in :std/iter for in-range)
         (only-in "result.ss" gerbil-ascent-make-owned-result))
-(export make-execution-publication gerbil-ascent-publish-execution!)
+(export execution-cut publication-state make-execution-publication gerbil-ascent-publish-execution!)
 
 ;;; A private cut owns detached publication vectors, never live engine vectors
 ;;; or a public Result. Each changed execution creates its own public wrapper.
 (defstruct execution-cut (snapshots sizes representations) final: #t)
 (defstruct publication-state (cut) final: #t)
 ;;; Construction starts without a cut; only successful publication can install one.
-;; : (forall (r) (-> (ExecutionPublication r)))
-;; : (-> ExecutionPublication)
-(def (make-execution-publication) (make-publication-state #f))
+(def (make-execution-publication) => publication-state (make-publication-state #f))
 
 
 ;;; The cut detaches the engine vectors while preserving lazy session row snapshots.
 ;;; Ordered metadata follows declaration order without temporary vector lists.
-;; : (forall (row) (-> (Maybe (ExecutionCut row)) Names (RowsVector row) Sizes Deadline (ExecutionCut row)))
-;; : (-> (Maybe ExecutionCut) Names RowsVector Sizes Deadline ExecutionCut)
-(def (prepare-execution-cut previous names all all-size deadline)
+(def (prepare-execution-cut previous (names : :vector) (all : :vector) (all-size : :vector) deadline) => execution-cut
   (let* ((count (vector-length names))
          (snapshots (make-vector count #f))
          (sizes (vector-copy all-size))
@@ -55,16 +51,16 @@
 ;;; Caller storage checks and staged admission precede this boundary.
 ;;; Revoke the metadata cache before fallible publication and adopt it only
 ;;; after Result construction succeeds. Clean calls retain the existing Result.
-;; : (forall (r p) (-> (ExecutionPublication r) Names Arities (RowsVector r) Sizes Deadline Observation NameResolver Boolean Boolean (Values p OwnedPublication)))
-;; : (-> ExecutionPublication Names Arities RowsVector Sizes Deadline Observation NameResolver Boolean Boolean (Values EvaluationResult OwnedPublication))
 (def (gerbil-ascent-publish-execution! (state :- publication-state)
-                                     names arity all all-size deadline observation
-                                     position-of complete? session?)
+                                     (names : :vector) (arity : :vector)
+                                     (all : :vector) (all-size : :vector)
+                                     deadline observation
+                                     (position-of : :procedure) complete? session? (detach session?) (defer? #f))
   (let (previous (and session? state.cut))
     (set! state.cut #f)
     (using (cut (prepare-execution-cut previous names all all-size deadline) :- execution-cut)
       (let-values (((result publication)
                     (gerbil-ascent-make-owned-result names arity cut.snapshots cut.sizes
-                      (vector->list cut.representations) observation position-of complete? session?)))
+                      (vector->list cut.representations) observation position-of complete? session? detach defer?)))
         (when session? (set! state.cut cut))
         (values result publication)))))

@@ -10,16 +10,14 @@
 (export gerbil-ascent-compile-frame-call gerbil-ascent-compile-frame-sequence
         gerbil-ascent-compile-input-guard gerbil-ascent-compile-checked-frame-call)
 
-;; : (-> Procedure Slots (-> Frame Value))
-(def (gerbil-ascent-compile-frame-call procedure slots)
+(def (gerbil-ascent-compile-frame-call (procedure : :procedure) (slots : :list)) => :procedure
   (dispatch-ordered-call (lambda (frame)) procedure slots
     (slot (vector-ref frame slot))))
 
 ;;; Compile an ordered callback segment backwards, without executing callbacks.
 ;;; Each continuation reads only its own frame. A failed guard skips its suffix;
 ;;; an exception is raised before any later binding or guard can execute.
-;; : (-> FrameActions (-> Frame Boolean))
-(def (gerbil-ascent-compile-frame-sequence actions)
+(def (gerbil-ascent-compile-frame-sequence (actions : :list))
   (if (null? actions)
     (lambda (_) #t)
     (let* ((action (car actions))
@@ -63,16 +61,17 @@
 ;; A one- or two-input call can check live names and read its frame slots
 ;; in the same closure. Expression payloads read the procedure before the
 ;; input names, just as the general evaluator does.
-(def (gerbil-ascent-compile-checked-frame-call procedure names slots fallback payload)
+(def (gerbil-ascent-compile-checked-frame-call (procedure : :procedure) (names : :list) (slots : :list) (fallback : :procedure) payload) => :procedure
   (defrule (checked-call (name ...) (slot ...))
     (if payload
-      (lambda (frame)
-        (let* ((current-procedure (vector-ref payload 1))
-               (current-names (vector-ref payload 0)))
-          (if (and (eq? current-procedure procedure)
-                   (input-shape? (name ...) current-names))
-            (ordered-call-values procedure (index (vector-ref frame index)) () (slot ...))
-            (fallback current-procedure current-names frame))))
+      (using (payload :- :vector)
+        (lambda (frame)
+          (let* ((current-procedure (vector-ref payload 1))
+                 (current-names (vector-ref payload 0)))
+            (if (and (eq? current-procedure procedure)
+                     (input-shape? (name ...) current-names))
+              (ordered-call-values procedure (index (vector-ref frame index)) () (slot ...))
+              (fallback current-procedure current-names frame)))))
       (lambda (frame)
         (if (input-shape? (name ...) names)
           (ordered-call-values procedure (index (vector-ref frame index)) () (slot ...))
@@ -84,12 +83,13 @@
      (let ((fast (gerbil-ascent-compile-frame-call procedure slots))
            (stable-inputs? (gerbil-ascent-compile-input-guard names)))
        (if payload
-         (lambda (frame)
-           (let* ((current-procedure (vector-ref payload 1))
-                  (current-names (vector-ref payload 0)))
-             (if (and (eq? current-procedure procedure) (stable-inputs? current-names))
-               (fast frame)
-               (fallback current-procedure current-names frame))))
+         (using (payload :- :vector)
+           (lambda (frame)
+             (let* ((current-procedure (vector-ref payload 1))
+                    (current-names (vector-ref payload 0)))
+               (if (and (eq? current-procedure procedure) (stable-inputs? current-names))
+                 (fast frame)
+                 (fallback current-procedure current-names frame)))))
          (lambda (frame)
            (if (stable-inputs? names) (fast frame)
              (fallback procedure names frame))))))))
@@ -97,10 +97,8 @@
 ;;; Observe the current input tuple without retaining a borrowed mutable spine.
 ;;; Common arities use identity checks; larger shapes walk a detached vector.
 ;;; Element equality stays generic; every call validates the complete current shape.
-;; : (-> Names (-> SchemeValue Boolean))
 
 ;; gerbil-ascent-compile-input-guard
-;; : (-> Names (-> SchemeValue Boolean))
 ;; | doc m%
 ;;     Capture names, not a successful validation; each call checks the complete current tuple.
 ;;
@@ -111,7 +109,7 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (gerbil-ascent-compile-input-guard names)
+(def (gerbil-ascent-compile-input-guard (names : :list))
   (match names
     ([] null?)
     ([one] (cut input-shape? (one) <>))

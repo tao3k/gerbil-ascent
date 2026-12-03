@@ -11,8 +11,6 @@
 (export make-rule-body-visitor)
 
 ;; make-rule-body-visitor
-;; : (forall (a e r) (-> (-> a e Boolean Any r) (-> List Integer Integer e (-> e Any) Any)))
-;; : (-> CallbackRows RuleBodyVisitor)
 ;; | doc m%
 ;;     Bind an engine's row reader to the ordered host-clause traversal.
 ;;     Only positive atoms advance the delta-pivot depth. Negation and aggregates
@@ -26,8 +24,8 @@
 ;;     ;; => '(); the empty body consumes its unchanged environment once
 ;;     ```
 ;;   %
-(def (make-rule-body-visitor callback-rows)
-  (def (visit-body body delta-at depth environment consume)
+(def (make-rule-body-visitor (callback-rows : :procedure))
+  (def (visit-body (body : :list) (delta-at : :fixnum) (depth : :fixnum) (environment : :list) (consume : :procedure))
     (if (null? body)
       (consume environment)
       (let (clause (car body))

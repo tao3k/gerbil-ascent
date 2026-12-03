@@ -4,11 +4,11 @@
 
 ;;; Bounded, inert rule proposals against a caller-owned snapshot.
 ;;; A receipt is an observation of one candidate, not source admission.
-(import (only-in :gerbil-ascent/candidate/datum reasoning-bounded-data? candidate-copy-pairs)
+(import (only-in "datum.ss" reasoning-bounded-data? candidate-copy-pairs)
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :std/error exception->string)
-        (only-in :gerbil-ascent/candidate/types
+        (only-in "types.ss"
                  make-reasoning-snapshot reasoning-snapshot?
                  reasoning-snapshot-identity reasoning-snapshot-generation
                  reasoning-snapshot-digest reasoning-snapshot-relations
@@ -20,21 +20,21 @@
                  reasoning-candidate-rules reasoning-candidate-query
                  candidate-rejection? candidate-rejection-diagnostic
                  +max-relations+ +max-input-facts+)
-        (only-in :gerbil-ascent/candidate/program
+        (only-in "program.ss"
                  scalar? candidate-variable? candidate-inspect candidate-program
                  candidate-planner-path)
-        (only-in :gerbil-ascent/candidate/provenance
+        (only-in "provenance.ss"
                  candidate-positive-proof)
-        (only-in :gerbil-ascent/candidate/nonmembership
+        (only-in "nonmembership.ss"
                  candidate-positive-nonmembership)
-        (only-in :gerbil-ascent/candidate/finite-evidence
+        (only-in "finite-evidence.ss"
                  candidate-finite-evidence candidate-verify-finite-evidence
                  finite-evidence-status)
-        (only-in :gerbil-ascent/candidate/stratified-producer
+        (only-in "stratified-producer.ss"
                  candidate-produce-stratified-proof)
-        (only-in :gerbil-ascent/candidate/stratified-proof
+        (only-in "stratified-proof.ss"
                  candidate-verify-stratified-proof)
-        (only-in :gerbil-ascent/program/scheme-language
+        (only-in "../program/scheme-language.ss"
                  relational-admit/report
                  relational-admission-report-admission
                  relational-admission-report-diagnostic
@@ -42,7 +42,7 @@
                  relational-diagnostic-detail
                  relational-solve relational-query-name))
 
-(export candidate-content-digest reasoning-source-snapshot reasoning-attempt
+(export reasoning-receipt attempt-observation candidate-content-digest reasoning-source-snapshot reasoning-attempt
         reasoning-verify-finite-receipt
         reasoning-verify-stratified-receipt
         reasoning-receipt-bound?
@@ -70,11 +70,11 @@
 (defstruct reasoning-receipt
   (status snapshot-identity snapshot-generation snapshot-digest
           candidate-digest query rows diagnostics evidence proof
-          nonmembership stratified))
-(defstruct reasoning-evidence (kind support reachable))
-(defstruct reasoning-stratified-evidence (status finite proof work-budget))
+          nonmembership stratified) final: #t)
+(defstruct reasoning-evidence (kind support reachable) final: #t)
+(defstruct reasoning-stratified-evidence (status finite proof work-budget) final: #t)
 
-(def (copy-row row arity)
+(def (copy-row row (arity : :integer))
   (and (list? row) (= (length row) arity)
        (andmap scalar? row)
        (map identity row)))
@@ -108,19 +108,20 @@
 ;;       ;; => #t only for matching current local content
 ;;       ```
 ;;     %
-(def (reasoning-receipt-bound? receipt snapshot candidate)
-  (and (reasoning-receipt? receipt)
-       (reasoning-snapshot-valid? snapshot)
-       (equal? (reasoning-receipt-snapshot-identity receipt)
-               (reasoning-snapshot-identity snapshot))
-       (equal? (reasoning-receipt-snapshot-generation receipt)
-               (reasoning-snapshot-generation snapshot))
-       (equal? (reasoning-receipt-snapshot-digest receipt)
-               (reasoning-snapshot-digest snapshot))
-       (let (digest (candidate-content-digest candidate))
-         (and digest
-              (equal? digest
-                      (reasoning-receipt-candidate-digest receipt))))))
+(def (reasoning-receipt-bound? receipt snapshot candidate) => :boolean
+  (if (and (reasoning-receipt? receipt)
+           (reasoning-snapshot-valid? snapshot)
+           (equal? (reasoning-receipt-snapshot-identity receipt)
+                   (reasoning-snapshot-identity snapshot))
+           (equal? (reasoning-receipt-snapshot-generation receipt)
+                   (reasoning-snapshot-generation snapshot))
+           (equal? (reasoning-receipt-snapshot-digest receipt)
+                   (reasoning-snapshot-digest snapshot))
+           (let (digest (candidate-content-digest candidate))
+             (and digest
+                  (equal? digest
+                          (reasoning-receipt-candidate-digest receipt)))))
+    #t #f))
 
 ;;; The caller supplies identity and generation. The digest binds their
 ;;; contents for this local receipt; it does not certify source authority.
@@ -176,48 +177,50 @@
                   (cons (list name arity owned) copied)
                   next-facts)))))))
 
-(def (query-row-matches? terms row)
-  (let loop ((terms terms) (values row) (bindings []))
-    (if (null? terms)
-      #t
-      (let ((term (car terms)) (value (car values)))
-        (cond
-         ((eq? term '?_)
-          (loop (cdr terms) (cdr values) bindings))
-         ((candidate-variable? term)
-          (let (binding (assq term bindings))
-            (if binding
-              (and (equal? (cdr binding) value)
-                   (loop (cdr terms) (cdr values) bindings))
-              (loop (cdr terms) (cdr values)
-                    (cons (cons term value) bindings)))))
-         (else
-          (and (equal? term value)
-               (loop (cdr terms) (cdr values) bindings))))))))
+(def (query-row-matches? (terms : :list) (row : :list)) => :boolean
+  (if (let loop ((terms terms) (values row) (bindings []))
+        (if (null? terms)
+          #t
+          (let ((term (car terms)) (value (car values)))
+            (cond
+             ((eq? term '?_)
+              (loop (cdr terms) (cdr values) bindings))
+             ((candidate-variable? term)
+              (let (binding (assq term bindings))
+                (if binding
+                  (and (equal? (cdr binding) value)
+                       (loop (cdr terms) (cdr values) bindings))
+                  (loop (cdr terms) (cdr values)
+                        (cons (cons term value) bindings)))))
+             (else
+              (and (equal? term value)
+                   (loop (cdr terms) (cdr values) bindings)))))))
+    #t #f))
 
 ;;; A generic recursive rule can have a complete answer without graph-path
 ;;; provenance. Recognize only the exact rule pair used by the graph witness
 ;;; checker; a near-miss join must never inherit that proof interpretation.
-(def (candidate-graph-case? snapshot spec query)
+(def (candidate-graph-case? snapshot spec (query : :list)) => :boolean
   (let ((source (reasoning-snapshot-relations snapshot))
         (derived (reasoning-candidate-relations spec))
         (rules (reasoning-candidate-rules spec)))
-    (and (= (length source) 1)
-         (eq? (caar source) 'edge)
-         (= (cadar source) 2)
-         (equal? derived '((path . 2)))
-         (= (length rules) 2)
-         (let (forms
-               (map (lambda (rule)
-                      (cons (vector-ref rule 0) (vector-ref rule 1)))
-                    rules))
-           (and (member '((path ?x ?y) (edge ?x ?y)) forms)
-                (member '((path ?x ?z) (path ?x ?y) (edge ?y ?z))
-                        forms)))
-         (= (length query) 3)
-         (eq? (car query) 'path)
-         (exact-integer? (cadr query))
-         (exact-integer? (caddr query)))))
+    (if (and (= (length source) 1)
+             (eq? (caar source) 'edge)
+             (= (cadar source) 2)
+             (equal? derived '((path . 2)))
+             (= (length rules) 2)
+             (let (forms
+                   (map (lambda (rule)
+                          (cons (vector-ref rule 0) (vector-ref rule 1)))
+                        rules))
+               (and (member '((path ?x ?y) (edge ?x ?y)) forms)
+                    (member '((path ?x ?z) (path ?x ?y) (edge ?y ?z))
+                            forms)))
+             (= (length query) 3)
+             (eq? (car query) 'path)
+             (exact-integer? (cadr query))
+             (exact-integer? (caddr query)))
+      #t #f)))
 
 (def (candidate-edge-records snapshot spec)
   (append
@@ -232,7 +235,7 @@
 ;;; Candidate edges remain labelled as hypothetical in the returned support.
 ;;; Index record selection once. Reverse only reached buckets, once per node,
 ;;; so publication retains source-first and candidate-clause tie order.
-(def (candidate-edge-index records)
+(def (candidate-edge-index (records : :list))
   (let (index (make-hash-table))
     (for-each
      (lambda (record)
@@ -241,7 +244,7 @@
      records)
     index))
 
-(def (candidate-graph-walk records origin target)
+(def (candidate-graph-walk (records : :list) origin target)
   (let ((index (candidate-edge-index records))
         (visited (make-hash-table))
         (reachable (list origin))
@@ -274,7 +277,7 @@
 ;;; Evidence is deliberately narrower than query execution: only the exact
 ;;; two-rule graph closure receives a path or cut. Other valid programs
 ;;; return complete rows with an unsupported evidence kind.
-(def (candidate-evidence snapshot spec query rows)
+(def (candidate-evidence snapshot spec (query : :list) (rows : :list))
   (if (candidate-graph-case? snapshot spec query)
     (let-values (((support reachable)
                   (candidate-graph-walk
@@ -294,9 +297,9 @@
 
 ;;; Detach lists from the submitted candidate and from engine output.
 ;;; Accessors still return ordinary Scheme values; callers own mutations.
-(def (reasoning-receipt-for snapshot digest status query rows
-                            diagnostics evidence (proof #f)
-                            (nonmembership #f) (stratified #f))
+(def (reasoning-receipt-for snapshot digest (status : :symbol) query (rows : :list)
+                            (diagnostics : :list) evidence (proof #f)
+                            (nonmembership #f) (stratified #f)) => reasoning-receipt
   (make-reasoning-receipt
    status
    (reasoning-snapshot-identity snapshot)
@@ -316,8 +319,8 @@
          (candidate-copy-pairs (reasoning-evidence-reachable evidence))))
    proof nonmembership stratified))
 
-(defstruct captured-stage (ok? value))
-(def (capture thunk)
+(defstruct captured-stage (ok? value) final: #t)
+(def (capture (thunk : :procedure))
   (with-catch
    (lambda (failure) (make-captured-stage #f failure))
    (lambda () (make-captured-stage #t (thunk)))))
@@ -330,7 +333,7 @@
 
 ;;; Requested evidence never changes native completion. Its finite replay
 ;;; checks the complete answer before a founded proof is offered.
-(def (produce-receipt-stratified snapshot spec digest rows work-budget)
+(def (produce-receipt-stratified snapshot spec digest (rows : :list) (work-budget : :integer))
   (let (finite
         (candidate-finite-evidence
          snapshot spec digest 'complete rows work-budget))
@@ -437,16 +440,16 @@
 ;;     %
 ;;; Boundary: Structural diagnostics use candidate clause indexes, not
 ;;; Scheme syntax locations; planner failures retain their own messages.
-(defstruct attempt-observation (rows evidence))
+(defstruct attempt-observation (rows evidence) final: #t)
 
 ;;; Each stage owns its failure classification. Proof failures are diagnostics
 ;;; on a complete native answer; inspection/planning/solve failures are not.
-(def (attempt-failure snapshot digest status query code path failure)
+(def (attempt-failure snapshot digest (status : :symbol) query (code : :symbol) (path : :list) failure)
   (reasoning-receipt-for
    snapshot digest status query []
    (list (make-reasoning-diagnostic code path (failure-detail failure))) #f))
 
-(def (attempt-proof-diagnostics result code)
+(def (attempt-proof-diagnostics result (code : :symbol))
   (if (or (not result) (captured-stage-ok? result)) []
     (list (make-reasoning-diagnostic
            code '(explain) (failure-detail (captured-stage-value result))))))
@@ -454,7 +457,7 @@
 (def (attempt-proof-value result)
   (and result (captured-stage-ok? result) (captured-stage-value result)))
 
-(def (attempt-publish snapshot spec digest query observation proof-steps stratified-steps)
+(def (attempt-publish snapshot spec digest (query : :list) (observation : attempt-observation) proof-steps stratified-steps)
   (with ((attempt-observation rows evidence) observation)
     (let* ((proof (capture (lambda ()
                    (and proof-steps
@@ -473,7 +476,7 @@
        evidence (attempt-proof-value proof) (attempt-proof-value absence)
        (attempt-proof-value stratified)))))
 
-(def (attempt-observe snapshot spec digest query solved proof-steps stratified-steps)
+(def (attempt-observe snapshot spec digest (query : :list) solved proof-steps stratified-steps)
   (let (observed
         (capture (lambda ()
           (let* ((all (relational-query-name solved (car query)))
@@ -491,7 +494,7 @@
        snapshot digest 'unknown query []
        (list (make-reasoning-diagnostic 'evidence-mismatch '(explain) query)) #f)))))
 
-(def (attempt-solve snapshot spec digest query report proof-steps stratified-steps)
+(def (attempt-solve snapshot spec digest (query : :list) report proof-steps stratified-steps)
   (let (diagnostic (relational-admission-report-diagnostic report))
     (if diagnostic
       (reasoning-receipt-for

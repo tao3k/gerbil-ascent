@@ -5,17 +5,16 @@
 ;;; Inert pair-tree operations shared by admission and evidence publication.
 ;;; This layer has no parser, snapshot, proof or evaluator dependencies.
 (import (only-in :clan/poo/support/base lambda-match))
-(export reasoning-bounded-data? candidate-copy-pairs)
+(export datum-frame reasoning-bounded-data? candidate-copy-pairs)
 
 ;;; Private return state; constructed here and never escapes admission.
 ;; : DatumFrame
 (defstruct datum-frame (pair depth tail?) final: #t)
 
-;; : (forall (a) (-> a Boolean))
-;; : (-> Datum Boolean)
-(def (candidate-datum-scalar? value)
-  (or (exact-integer? value) (boolean? value)
-      (symbol? value) (char? value)))
+(def (candidate-datum-scalar? value) => :boolean
+  (if (or (exact-integer? value) (boolean? value)
+          (symbol? value) (char? value))
+    #t #f))
 
 ;;; One structural traversal, two numeric lanes. The fast lane admits only
 ;;; nonnegative fixnum budgets up to 2^20; every internal depth/count is bounded
@@ -161,11 +160,11 @@
 ;;       ;; => #t
 ;;       ```
 ;;     %
-(def (reasoning-bounded-data? datum max-nodes max-depth)
+(def (reasoning-bounded-data? datum max-nodes max-depth) => :boolean
   (if (and (fixnum? max-nodes) (fx<= 0 max-nodes) (fx<= max-nodes 1048576)
            (fixnum? max-depth) (fx<= 0 max-depth) (fx<= max-depth 1048576))
-    (walk-bounded-datum datum max-nodes max-depth fx+ fx- fx<= fx>)
-    (walk-bounded-datum datum max-nodes max-depth + - <= >)))
+    (if (walk-bounded-datum datum max-nodes max-depth fx+ fx- fx<= fx>) #t #f)
+    (if (walk-bounded-datum datum max-nodes max-depth + - <= >) #t #f)))
 
 ;;; Copy every pair, including nested cars and improper tails. Leaves retain
 ;;; identity. Callers establish finite inert data before copying; this operation

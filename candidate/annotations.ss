@@ -1,10 +1,10 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-(import (only-in :gerbil-ascent/candidate/datum candidate-copy-pairs)
-        (only-in :gerbil-ascent/candidate/provenance proof-node-id proof-node-row
+(import (only-in "datum.ss" candidate-copy-pairs)
+        (only-in "provenance.ss" proof-node-id proof-node-row
                  positive-proof-nodes positive-proof-roots)
-        (only-in :gerbil-ascent/candidate/provenance-graph
+        (only-in "provenance-graph.ss"
                  candidate-positive-provenance positive-provenance-status
                  positive-provenance-witness positive-provenance-alternatives))
 (export candidate-positive-counts positive-counts? positive-counts-status
@@ -15,7 +15,6 @@
 ;;; the complete grounded graph. Repeated body occurrences multiply separately;
 ;;; alternative rules and duplicate source occurrences add separately.
 ;;; Counts are private until a complete synchronous round is unchanged.
-;; : (-> Snapshot InspectedCandidate Digest Status Rows Nat Nat Nat Nat PositiveCounts)
 
 ;; candidate-positive-counts
 ;; : (-> Snapshot RuleSpec Digest Symbol Rows Natural Natural Natural Natural PositiveCounts)
@@ -50,7 +49,7 @@
             (when (>= work max-work)
               (stop (make-positive-counts 'bounded 'work-limit [] work)))
             (set! work (+ work 1)))
-          (def (capped value)
+          (def (capped (value : :integer)) => :integer
             (when (> value count-limit)
               (stop (make-positive-counts 'bounded 'count-limit [] work)))
             value)

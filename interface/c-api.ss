@@ -39,9 +39,10 @@ C
                   ("detail" (substring detail 0 (min 4096 (string-length detail)))))))))
       (result-status result))
     (lambda ()
-      (result-status-set! result 0)
-      (result-copy! result (string->utf8 (ascent-engine-dispatch input)))
-      (result-status result))))
+      (using ((input : :string))
+        (result-status-set! result 0)
+        (result-copy! result (string->utf8 (ascent-engine-dispatch input)))
+        (result-status result)))))
 (begin-foreign
  (c-define (ascent-scheme-dispatch input result) (UTF-8-string ascent-result-pointer) int32
    "ascent_scheme_dispatch" "extern"

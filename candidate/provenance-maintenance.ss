@@ -10,22 +10,21 @@
         (only-in "datum.ss" reasoning-bounded-data? candidate-copy-pairs)
         (only-in "provenance.ss" positive-proof-nodes positive-proof-roots
                  proof-node-id proof-node-row))
-(export candidate-make-provenance-maintenance provenance-maintenance?
+(export provenance-maintenance candidate-make-provenance-maintenance provenance-maintenance?
         provenance-maintenance-rows candidate-provenance-withdraw!
         candidate-provenance-preview-withdraw candidate-provenance-compact
         provenance-maintenance-size candidate-provenance-heights
         provenance-maintenance-alternatives)
-(defstruct provenance-maintenance (rows-table roots edges sources alive removed))
+(defstruct provenance-maintenance (rows-table roots edges sources alive removed) final: #t)
 
 ;;; Every phase reads the membership it owns, including tentative withdrawal
 ;;; and fresh height labels. A shared selector never borrows published state.
-;; : (forall (n) (-> NodeMembership n Boolean))
-;; : (-> NodeMembership NodeId Boolean)
-(def (live-node? membership id) (hash-get membership id))
+(def (live-node? (membership :~ hash-table?) id) => :boolean
+  (if (hash-get membership id) #t #f))
 
 ;;; One projection for compaction and observation. Preserve edge order and
 ;;; distinct source/rule alternatives; a live head alone is insufficient.
-(def (live-support-edges state probe!)
+(def (live-support-edges (state : provenance-maintenance) (probe! : :procedure))
   (let ((alive (provenance-maintenance-alive state))
         (removed (provenance-maintenance-removed state)))
     (filter (lambda (edge)
@@ -96,7 +95,7 @@
 ;;     ;; => private graph state, independent of certificate pair spines
 ;;     ```
 ;;   %
-(def (candidate-make-provenance-maintenance proof alternatives)
+(def (candidate-make-provenance-maintenance proof (alternatives : :list)) => provenance-maintenance
   (let ((rows (make-hash-table-eqv)) (alive (make-hash-table-eqv))
         (sources (make-hash-table)) (edges (candidate-copy-pairs alternatives)))
     (for-each
@@ -124,7 +123,7 @@
 ;;     ;; => detached rows before tentative state is published
 ;;     ```
 ;;   %
-(def (maintenance-rows state alive)
+(def (maintenance-rows (state : provenance-maintenance) (alive :~ hash-table?))
   (map (lambda (id) (candidate-copy-pairs (hash-ref (provenance-maintenance-rows-table state) id)))
        (filter (lambda (id) (live-node? alive id)) (provenance-maintenance-roots state))))
 
@@ -188,10 +187,11 @@
               (unless (hash-get (provenance-maintenance-sources state) selector)
                 (error "unknown provenance source occurrence" selector))) selectors)
   (let ((edges (provenance-maintenance-edges state))
-        (selected (make-hash-table))
+        ;; Retain each owner's comparator in a fresh, empty work table.
+        (selected (hash-new (provenance-maintenance-removed state)))
         (removed (hash-copy (provenance-maintenance-removed state)))
         (alive (hash-copy (provenance-maintenance-alive state)))
-        (affected (make-hash-table-eqv)) (seeds []) (steps 0))
+        (affected (hash-new (provenance-maintenance-alive state))) (seeds []) (steps 0))
     (for-each (lambda (selector)
                 (hash-put! selected selector #t) (hash-put! removed selector #t))
               (candidate-copy-pairs selectors))

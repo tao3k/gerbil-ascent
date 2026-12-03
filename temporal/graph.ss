@@ -29,25 +29,27 @@
 ;;       ;; => #f
 ;;       ```
 ;;     %
-(def (temporal-cut-cyclic? edges)
-  (or (ormap (lambda (edge) (eq? (car edge) (cadr edge))) edges)
-      (let ((ids (make-hash-table-eq)) (count 0))
-        ;; Intern both endpoints: missing-parent frontiers must not erase
-        ;; vertices from the cycle check. IDs belong only to this call.
-        (def (intern id)
-          (or (hash-get ids id)
-              (let (index count)
-                (hash-put! ids id index)
-                (set! count (+ count 1))
-                index)))
-        (for-each (lambda (edge) (intern (car edge)) (intern (cadr edge))) edges)
-        (let (successors (make-vector count []))
-          (for-each
-           (lambda (edge)
-             (let ((from (hash-get ids (car edge)))
-                   (to (hash-get ids (cadr edge))))
-               (vector-set! successors from
-                 (cons to (vector-ref successors from)))))
-           edges)
-          (ormap (lambda (component) (pair? (cdr component)))
-                 (gerbil-ascent-graph-components successors))))))
+(def (temporal-cut-cyclic? edges) => :boolean
+  (using (edges :- :list)
+    (if (or (ormap (lambda (edge) (eq? (car edge) (cadr edge))) edges)
+            (let ((ids (make-hash-table-eq)) (count 0))
+              ;; Intern both endpoints: missing-parent frontiers must not erase
+              ;; vertices from the cycle check. IDs belong only to this call.
+              (def (intern id)
+                (or (hash-get ids id)
+                    (let (index count)
+                      (hash-put! ids id index)
+                      (set! count (+ count 1))
+                      index)))
+              (for-each (lambda (edge) (intern (car edge)) (intern (cadr edge))) edges)
+              (let (successors (make-vector count []))
+                (for-each
+                 (lambda (edge)
+                   (let ((from (hash-get ids (car edge)))
+                         (to (hash-get ids (cadr edge))))
+                     (vector-set! successors from
+                       (cons to (vector-ref successors from)))))
+                 edges)
+                (ormap (lambda (component) (pair? (cdr component)))
+                       (gerbil-ascent-graph-components successors)))))
+      #t #f)))

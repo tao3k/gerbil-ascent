@@ -3,33 +3,37 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Invocation-local ordered export. Packed flags replace a second UF graph;
 ;;; no replay matrix, emitted tuple or cursor is retained by the frozen cut.
-(export gerbil-ascent-small-journal-export)
-(defstruct replay-node (parent members size inbound? outbound?))
-(defstruct replay-group (nodes roots values used width bits))
-(def (root n) (if (replay-node-parent n) (root (replay-node-parent n)) n))
-(def (position group a b) (##fx+ (##fx* a (replay-group-width group)) b))
-(def (reaches? group a b)
+(export replay-node replay-group gerbil-ascent-small-journal-export)
+(defstruct replay-node (parent members size inbound? outbound?) final: #t)
+(defstruct replay-group (nodes roots values used width bits) final: #t)
+(def (root (n :- replay-node)) => replay-node
+  (if (replay-node-parent n) (root (replay-node-parent n)) n))
+(def (position (group :- replay-group) (a :- :fixnum) (b :- :fixnum))
+  (##fx+ (##fx* a (replay-group-width group)) b))
+(def (reaches? (group :- replay-group) (a :- replay-node) (b :- replay-node)) => :boolean
   (let (p (position group (car (replay-node-members a)) (car (replay-node-members b))))
-    (not (##fxzero? (##fxand (u16vector-ref (replay-group-bits group) (##fxarithmetic-shift-right p 4))
-                         (##fxarithmetic-shift-left 1 (##fxand p 15)))))))
-(def (mark! group a b)
+    (if (not (##fxzero? (##fxand (u16vector-ref (replay-group-bits group) (##fxarithmetic-shift-right p 4))
+                             (##fxarithmetic-shift-left 1 (##fxand p 15)))))
+      #t #f)))
+(def (mark! (group :- replay-group) (a :- :fixnum) (b :- :fixnum))
   (let* ((p (position group a b)) (word (##fxarithmetic-shift-right p 4))
          (mask (##fxarithmetic-shift-left 1 (##fxand p 15))) (bits (replay-group-bits group)))
     (u16vector-set! bits word (##fxior (u16vector-ref bits word) mask))))
-(def (fresh! group value)
-  (let* ((id (replay-group-used group)) (n (make-replay-node #f (list id) 1 #f #f)))
-    (vector-set! (replay-group-values group) id value)
-    (replay-group-used-set! group (+ id 1))
-    (hash-put! (replay-group-nodes group) value n)
-    (mark! group id id) n))
-(def (group-key row)
+(def (fresh! (group :- replay-group) value) => replay-node
+  (let (id (replay-group-used group))
+    (using (n (make-replay-node #f (list id) 1 #f #f) :- replay-node)
+      (vector-set! (replay-group-values group) id value)
+      (replay-group-used-set! group (+ id 1))
+      (hash-put! (replay-group-nodes group) value n)
+      (mark! group id id) n)))
+(def (group-key (row : :list))
   (match row
     ([left right] '(2 #f))
     ([group left right] (list 3 group))
     (else (list (length row) #f))))
 ;; Bound the temporary matrix before allocating it. Large sparse populations
 ;; keep the existing local-adjacency UF replay; they never allocate n^2 flags.
-(def (prepare events rows-of)
+(def (prepare (events : :list) (rows-of : :procedure))
   (let/cc fallback
     (def populations (make-hash-table))
     (def previous #f)
@@ -59,7 +63,7 @@
             (make-vector width #f) 0 width
             (make-u16vector (quotient (+ (* width width) 15) 16) 0))))) populations)
       groups)))
-(def (merge! group roots cycle)
+(def (merge! (group :- replay-group) (roots : :list) (cycle : :pair))
   (let* ((winner (foldl (lambda (n best) (if (> (replay-node-size n) (replay-node-size best)) n best))
                        (car cycle) (cdr cycle)))
          (members (replay-node-members winner)) (size (replay-node-size winner)))
@@ -71,27 +75,27 @@
     (replay-node-members-set! winner members)
     (replay-node-size-set! winner size)
     (replay-group-roots-set! group (filter (lambda (n) (not (replay-node-parent n))) roots))))
-(def (write-rights! group prefix emit left rights)
+(def (write-rights! (group :- replay-group) (prefix : :list) emit (left :- :fixnum) (rights : :list))
   (unless (null? rights)
     (let (right (car rights))
       (mark! group left right)
       (when emit (emit (append prefix (list (vector-ref (replay-group-values group) left)
                                           (vector-ref (replay-group-values group) right))))))
     (write-rights! group prefix emit left (cdr rights))))
-(def (write-block! group prefix emit lefts rights)
+(def (write-block! (group :- replay-group) (prefix : :list) emit (lefts : :list) (rights : :list))
   (unless (null? lefts)
     (write-rights! group prefix emit (car lefts) rights)
     (write-block! group prefix emit (cdr lefts) rights)))
-(def (count-targets group p succs count)
+(def (count-targets (group :- replay-group) (p :- replay-node) (succs : :list) (count :- :fixnum))
   (if (null? succs) count
     (let (s (car succs))
       (count-targets group p (cdr succs)
         (if (reaches? group p s) count
             (##fx+ count (##fx* (replay-node-size p) (replay-node-size s))))))))
-(def (count-sources group preds succs count)
+(def (count-sources (group :- replay-group) (preds : :list) (succs : :list) (count :- :fixnum))
   (if (null? preds) count
     (count-sources group (cdr preds) succs (count-targets group (car preds) succs count))))
-(def (write-targets! group p succs prefix emit fresh-product?)
+(def (write-targets! (group :- replay-group) (p :- replay-node) (succs : :list) (prefix : :list) emit fresh-product?)
   (unless (null? succs)
     (let (s (car succs))
       (when (or fresh-product? (not (reaches? group p s)))
@@ -101,16 +105,16 @@
         (replay-node-inbound?-set! s #t)
         (write-block! group prefix emit (replay-node-members p) (replay-node-members s))))
     (write-targets! group p (cdr succs) prefix emit fresh-product?)))
-(def (write-sources! group preds succs prefix emit fresh-product?)
+(def (write-sources! (group :- replay-group) (preds : :list) (succs : :list) (prefix : :list) emit fresh-product?)
   (unless (null? preds)
     (write-targets! group (car preds) succs prefix emit fresh-product?)
     (write-sources! group (cdr preds) succs prefix emit fresh-product?)))
 ;; Collect a fresh private spine in the writer order, leaving roots untouched.
-(def (collect-roots roots selected? out)
+(def (collect-roots (roots : :list) (selected? : :procedure) (out : :list))
   (if (null? roots) out
     (collect-roots (cdr roots) selected?
       (if (selected? (car roots)) (cons (car roots) out) out))))
-(def (insert! group row budget consume)
+(def (insert! (group :- replay-group) (row : :list) (budget : :real) (consume : :procedure))
   (let* ((pair (if (= (length row) 3) (cdr row) row))
          (nodes (replay-group-nodes group))
          (known-left (hash-get nodes (car pair))) (known-right (hash-get nodes (cadr pair)))
@@ -127,7 +131,8 @@
 ;; Admit an existing closure fact before collecting either matrix axis. A zero
 ;; frontier still visits the synchronous count consumer; every journal entry
 ;; remains replayed and the original negative-budget rejection is preserved.
-(def (insert-components! group row budget consume a b new)
+(def (insert-components! (group :- replay-group) (row : :list) (budget : :real) (consume : :procedure)
+                         (a :- replay-node) (b :- replay-node) (new : :list))
   (let* ((roots (append new (replay-group-roots group)))
          (preds (if (not (replay-node-inbound? a)) (list a)
                     (collect-roots roots (lambda (p) (reaches? group p a)) [])))
@@ -159,7 +164,8 @@
       (write-sources! group preds succs prefix emit fresh-product?))
     (replay-group-roots-set! group roots)
     (when cycle (merge! group roots cycle))))
-(def (gerbil-ascent-small-journal-export events kind-of rows-of budget skip delta?)
+(def (gerbil-ascent-small-journal-export (events : :list) (kind-of : :procedure) (rows-of : :procedure)
+                                         (budget : :real) (skip : :fixnum) delta?)
   (let (groups (prepare events rows-of))
     (and groups
       (let ((output []) (admitted 0) (previous #f) (injections (make-hash-table)))

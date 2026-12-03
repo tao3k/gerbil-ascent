@@ -33,10 +33,10 @@
 
 ;;; Only procedures produced by these closed constructors may justify reuse.
 ;;; A caller-supplied descriptor on an opaque callback is not a semantic seal.
-(def (relational-stable procedure)
+(def (relational-stable (procedure : :procedure)) => :procedure
   (hash-put! +stable-procedures+ procedure #t) procedure)
-(def (relational-stable-procedure? procedure)
-  (and (procedure? procedure) (hash-get +stable-procedures+ procedure) #t))
+(def (relational-stable-procedure? procedure) => :boolean
+  (if (and (procedure? procedure) (hash-get +stable-procedures+ procedure)) #t #f))
 
 
 ;; A projection may read sealed semantics, never a caller-owned descriptor.
@@ -44,7 +44,7 @@
   (cond ((pair? value) (cons (copy-description (car value)) (copy-description (cdr value))))
         ((vector? value) (list->vector (map copy-description (vector->list value))))
         ((string? value) (string-copy value)) (else value)))
-(def (seal-operator procedure description)
+(def (seal-operator (procedure : :procedure) description) => :procedure
   (hash-put! +stable-procedures+ procedure (copy-description description)) procedure)
 (def (relational-operator-description procedure)
   (let (description (hash-get +stable-procedures+ procedure))
@@ -52,14 +52,15 @@
 
 ;;; The checked language admits only scalar atoms with stable equality and
 ;;; hash behavior. Copy list spines before a source or mapping retains rows.
-(def (relational-scalar? value)
-  (or (exact-integer? value) (boolean? value)
-      (symbol? value) (char? value)))
+(def (relational-scalar? value) => :boolean
+  (if (or (exact-integer? value) (boolean? value)
+          (symbol? value) (char? value))
+    #t #f))
 
 ;;; Roles describe allowed contributions; source handles remain the separate
 ;;; mutation capability. Ordinary relation constructors retain mixed semantics.
 (deferror-class RelationalDeclarationError (code path))
-(def (declaration-failure code path message value)
+(def (declaration-failure (code : :symbol) (path : :list) (message : :string) value)
   (let (failure (RelationalDeclarationError message irritants: (list value)))
     (set! (RelationalDeclarationError-code failure) code)
     (set! (RelationalDeclarationError-path failure) path)
@@ -75,7 +76,7 @@
   (when (and (eq? role 'derived) (pair? (.ref relation 'rows)))
     (declaration-failure 'derived-source-facts '(program) "derived-only relation has input rows" (.ref relation 'name)))
   (if (eq? role 'mixed) relation (gerbil-ascent-relation-with-role relation role)))
-(def (relational-source-handles relations)
+(def (relational-source-handles (relations : :list))
   (filter-map (lambda (relation)
                 (and (relational-role-source? (relational-relation-role relation))
                      (.ref relation 'name))) relations))
@@ -111,7 +112,7 @@
           (if (= (vector-length location) 3)
             (vector copied-file (vector-ref location 1) (vector-ref location 2))
             (vector copied-file (vector-ref location 1))))))))
-(def (copy-rule-origin origin body-length)
+(def (copy-rule-origin origin (body-length : :fixnum)) => :vector
   (unless (and (vector? origin) (= (vector-length origin) 2)
                (list? (vector-ref origin 1)) (= (length (vector-ref origin 1)) body-length))
     (declaration-failure 'invalid-rule-origin '(program) "invalid rule origin shape" 'metadata))
@@ -151,22 +152,20 @@
     program))
 
 ;;; Shape admission precedes scalar checks, including improper/cyclic lists.
-;; : (-> Row Arity Row)
-(def (relational-check-row-shape! row arity)
+(def (relational-check-row-shape! row (arity : :fixnum))
   (unless (and (list? row) (= (length row) arity))
     (error "relational row has wrong arity or non-scalar value" row))
   row)
 
 ;;; Validation does not transfer ownership. append's input needs validation
 ;;; alone; its output is checked while copying into an independently owned tail.
-;; : (-> Row Arity Row)
-(def (relational-check-row! row arity)
+(def (relational-check-row! row (arity : :fixnum))
   (relational-check-row-shape! row arity)
   (unless (andmap relational-scalar? row)
     (error "relational row has wrong arity or non-scalar value" row))
   row)
 
-(def (relational-copy-row row arity)
+(def (relational-copy-row row (arity : :fixnum))
   (relational-check-row-shape! row arity)
   (map (lambda (value)
          (unless (relational-scalar? value)
@@ -205,8 +204,7 @@
 
 ;;; Private constructor for rows freshly copied by this module. Core admission
 ;;; still checks field predicates; only the redundant ownership copy is skipped.
-;; : (-> SourceName Arity OwnedScalarRows Relation)
-(def (relational-owned-source name arity rows)
+(def (relational-owned-source (name : :symbol) (arity : :fixnum) (rows : :list))
   ;; Retain the scalar restriction on later source replacement and on
   ;; derived rows.  The relation constructor already checks every row.
   (gerbil-ascent-relation
@@ -218,7 +216,7 @@
 
 ;;; Finite domains are inert declarations. Admission rebuilds membership
 ;;; predicates from copied atoms instead of retaining incoming callbacks.
-(def (relational-domain-copy arity domains)
+(def (relational-domain-copy (arity : :fixnum) domains)
   (unless (and (list? domains) (= (length domains) arity))
     (error "finite domain column count mismatch"))
   (map (lambda (atoms)
@@ -227,7 +225,7 @@
            (error "invalid finite scalar domain"))
          (map identity atoms)) domains))
 
-(def (relational-domain-predicates domains)
+(def (relational-domain-predicates (domains : :list))
   (map (lambda (atoms)
     (seal-operator (lambda (value) (and (member value atoms) #t)) (vector 'domain atoms))) domains))
 
@@ -317,7 +315,7 @@
 ;;; The descriptor is copied again at admission, so later caller mutation
 ;;; cannot alter an executing rule. Symbols in the input list denote logic
 ;;; variables; vectors distinguish explicitly captured literal values.
-(def (relational-operator-literal value)
+(def (relational-operator-literal value) => :vector
   (unless (relational-scalar? value)
     (error "relational operator literal requires a scalar" value))
   (vector 'literal value))
@@ -358,7 +356,7 @@
 ;;; Operator arity and operand shape have already been checked. Specialize
 ;;; their calling convention once; literal-only operations still execute at
 ;;; row time so numeric errors retain their original evaluation boundary.
-(def (relational-operator-call operation-procedure operands)
+(def (relational-operator-call (operation-procedure : :procedure) (operands : :list)) => :procedure
   (relational-stable
   (match operands
     ([operand]
@@ -379,14 +377,14 @@
              (checked-call () (operation-procedure a b)))))))
     (_ (error "unsupported relational operator arity")))))
 
-(def (relational-term-fingerprint terms)
+(def (relational-term-fingerprint (terms : :list))
   (map (lambda (term)
          (cons (.ref term 'kind) (.ref term 'value)))
        terms))
 
 ;;; Fixed reducers consume a completed lower stratum. A procedure stored
 ;;; in a caller-owned Aggregate is never accepted on its own authority.
-(def (relational-reducer-procedure mode inputs)
+(def (relational-reducer-procedure mode inputs) => :procedure
   (relational-stable
   (case mode
     ((count)
@@ -410,7 +408,7 @@
          (reducer tuples))))
     (else (error "unknown checked reducer" mode)))))
 
-(def (relational-reducer output mode inputs relation terms)
+(def (relational-reducer output mode (inputs : :list) relation (terms : :list))
   (gerbil-ascent-aggregate
    output relation terms inputs
    (seal-operator (relational-reducer-procedure mode inputs) (vector 'reducer mode (map identity inputs))) #f

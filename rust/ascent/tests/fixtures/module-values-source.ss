@@ -1,15 +1,15 @@
-(def (make-counter n) (lambda (x) (set! n (+ n x)) n))
+(def (make-counter n) => :procedure (lambda (x) (set! n (+ n x)) n))
 (def (lexical-shadow)
   (let* ((x 1) (read (lambda () x)) (x 2)) (read)))
 (def (rational) (/ 2 6))
-(def (same-cycle)
+(def (same-cycle) => :boolean
   (let ((a (make-vector 1)) (b (make-vector 1)))
-    (vector-set! a 0 a) (vector-set! b 0 b) (equal? a b)))
-(def (shared)
+    (vector-set! a 0 a) (vector-set! b 0 b) (if (equal? a b) #t #f)))
+(def (shared) => :boolean
   (let* ((v (vector 17)) (outer (vector v v)))
-    (eq? (vector-ref outer 0) (vector-ref outer 1))))
-(def (distinct-symbols)
-  (not (eq? (string->uninterned-symbol "s") (string->uninterned-symbol "s"))))
+    (if (eq? (vector-ref outer 0) (vector-ref outer 1)) #t #f)))
+(def (distinct-symbols) => :boolean
+  (if (not (eq? (string->uninterned-symbol "s") (string->uninterned-symbol "s"))) #t #f))
 (def (table-key)
   (let (table (make-hash-table))
     (hash-put! table (string-append "k" "ey") 7)

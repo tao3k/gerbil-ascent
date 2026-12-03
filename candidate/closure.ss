@@ -13,22 +13,22 @@
 
 (export gerbil-ascent-closure-candidates)
 
-;; : (-> SourceLabels SourceLabels Boolean)
-(def (support<? left right)
-  (let loop ((left left) (right right))
-    (cond ((null? left) (pair? right))
-          ((null? right) #f)
-          ((< (car left) (car right)) #t)
-          ((> (car left) (car right)) #f)
-          (else (loop (cdr left) (cdr right))))))
+(def (support<? (left : :list) (right : :list)) => :boolean
+  (if (let loop ((left left) (right right))
+        (cond ((null? left) (pair? right))
+              ((null? right) #f)
+              ((< (car left) (car right)) #t)
+              ((> (car left) (car right)) #f)
+              (else (loop (cdr left) (cdr right)))))
+    #t #f))
 
-;; : (-> RankedSupport (Maybe RankedSupport) Boolean)
-(def (better-support? candidate current)
-  (or (not current)
-      (< (car candidate) (car current))
-      (and (= (car candidate) (car current))
-           (support<? (reverse (cdr candidate))
-                      (reverse (cdr current))))))
+(def (better-support? (candidate : :pair) current) => :boolean
+  (if (or (not current)
+          (< (car candidate) (car current))
+          (and (= (car candidate) (car current))
+               (support<? (reverse (cdr candidate))
+                          (reverse (cdr current)))))
+    #t #f))
 
 ;;; One admission owns the occupied nodes and ordered adjacency. Dense arrays
 ;;; use dense invocation-local offsets after source validation. Absent domain
@@ -48,7 +48,7 @@
 ;;     ;; => adjacency and ordered occupied nodes #(0 1)
 ;;     ```
 ;;   %
-(def (source-index facts radix)
+(def (source-index (facts : :list) (radix : :integer))
   (let ((index (make-hash-table-eqv)) (nodes (make-hash-table-eqv))
         (ids (make-hash-table)))
     (for-each
@@ -92,8 +92,8 @@
 ;;     ;; => founded support paths, without a zero-edge origin claim
 ;;     ```
 ;;   %
-(def (shortest-supports index origin radix)
-  (let ((best (make-vector radix #f)))
+(def (shortest-supports (index : :vector) (origin : :fixnum) (radix : :fixnum)) => :vector
+  (using (best (make-vector radix #f) :- :vector)
     ;; A path is (depth . reversed-labels): extending it shares the existing
     ;; list instead of copying an increasingly long forward path per edge.
     (let loop ((frontier (list (cons origin (cons 0 [])))))

@@ -6,21 +6,21 @@
 ;;; Build one founded proof from a verified finite candidate closure. Search
 ;;; order is stratum then rule/fact order; the separate checker remains the
 ;;; authority for the returned proof. This is not a Why-Not producer.
-(import :gerbil-ascent/candidate/stratified-plan
-        (only-in :gerbil-ascent/candidate/datum candidate-copy-pairs)
-        (only-in :gerbil-ascent/candidate/closure-index
+(import "stratified-plan.ss"
+        (only-in "datum.ss" candidate-copy-pairs)
+        (only-in "closure-index.ss"
                  make-closure-index closure-index-rows closure-index-member?)
         (only-in :std/hash/misc hash-ensure-modify!)
-        (only-in :gerbil-ascent/candidate/types
+        (only-in "types.ss"
                  reasoning-snapshot-relations
                  reasoning-candidate-relations reasoning-candidate-facts
                  reasoning-candidate-rules reasoning-candidate-query)
-        (only-in :gerbil-ascent/candidate/funs
+        (only-in "funs.ss"
                  candidate-schema-of
                  candidate-required-entry candidate-strata-of)
-        (only-in :gerbil-ascent/candidate/finite-evidence
+        (only-in "finite-evidence.ss"
                  candidate-verified-finite-closure)
-        (only-in :gerbil-ascent/candidate/stratified-proof
+        (only-in "stratified-proof.ss"
                  candidate-verify-stratified-proof))
 
 (export candidate-produce-stratified-proof)
@@ -73,17 +73,17 @@
                (steps 0)
                (bounded? #f)
                (added? #f))
-          (def (step!)
+          (def (step!) => :boolean
             (set! steps (+ steps 1))
             (when (> steps proof-work-budget) (set! bounded? #t))
-            (not bounded?))
-          (def (rows name)
+            (if (not bounded?) #t #f))
+          (def (rows (name : :symbol))
             (closure-index-rows model name))
-          (def (level name)
+          (def (level (name : :symbol))
             (cdr (candidate-required-entry name levels)))
-          (def (node-id name row)
+          (def (node-id (name : :symbol) (row : :list))
             (hash-get by-row (cons name row)))
-          (def (add-node! kind name row label witnesses)
+          (def (add-node! (kind : :symbol) (name : :symbol) (row : :list) label (witnesses : :list))
             (when (and (not bounded?)
                        (not (node-id name row))
                        (closure-index-member? model name row))
@@ -99,7 +99,7 @@
                    (lambda (ids) (cons id ids)))
                   (set! node-count (+ node-count 1))
                   (set! added? #t)))))
-          (def (reduction clause bindings head)
+          (def (reduction (clause : stratified-clause) (bindings : :list) (head : :symbol))
             (let* ((output (stratified-clause-output clause))
                    (operator (stratified-clause-operator clause))
                    (match-row (stratified-clause-apply clause))
@@ -139,12 +139,12 @@
                      (and value
                           (cons (cons (cons output value) bindings)
                                 (list 'reduce (reverse ids))))))))
-          (def (evaluate-rule rule)
+          (def (evaluate-rule (rule : stratified-rule))
             (let* ((head (stratified-rule-head rule))
                    (head-name (stratified-rule-name rule))
                    (body (stratified-rule-body rule))
                    (label (stratified-rule-label rule)))
-              (def (walk clauses bindings evidence)
+              (def (walk (clauses : :list) (bindings : :list) (evidence : :list))
                 (unless bounded?
                   (if (null? clauses)
                     (let (row

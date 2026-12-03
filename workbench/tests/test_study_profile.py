@@ -38,8 +38,10 @@ class StudyProfileTests(unittest.TestCase):
             env = dict(os.environ, GERBIL_PATH=os.environ.get('GERBIL_PATH', str(project / '.gerbil')),
                        GERBIL_LOADPATH=str(project) + (':' + os.environ['GERBIL_LOADPATH'] if os.environ.get('GERBIL_LOADPATH') else ''))
             def invoke(expression):
+                # Temporary timeout margin while Gerbil v0.19 typed-def ~1.scm
+                # codegen overhead is tracked in https://github.com/tao3k/gerbil/issues/26.
                 result = subprocess.run(['gxi', '-:max-heap=2G,debug=q', '-e', expression],
-                                        cwd=root, env=env, capture_output=True, text=True, timeout=60)
+                                        cwd=root, env=env, capture_output=True, text=True, timeout=180)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 return result.stdout
             invoke(f'''(import :std/make

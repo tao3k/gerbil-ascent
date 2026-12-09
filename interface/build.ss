@@ -24,7 +24,7 @@
          (library-link-options
           (string-append
             (cond-expand
-              (darwin "-dynamiclib -Wl,-install_name,@rpath/libascent.dylib -Wl,-undefined,dynamic_lookup -Wl,-no_compact_unwind")
+              (darwin "-Wl,-dylib -Wl,-install_name,@rpath/libascent.dylib -Wl,-undefined,dynamic_lookup -Wl,-no_compact_unwind")
               (else "-shared"))
             " " executable-link-options)))
     (def c-options (string-append "-fPIC -I" (this-source-path "../bindings/c")))

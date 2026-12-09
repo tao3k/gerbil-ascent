@@ -1,10 +1,10 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-(import (only-in :gerbil-ascent/candidate/reduction-plan prepare-reduction-row)
-        (only-in :gerbil-ascent/candidate/grounding-plan
+(import (only-in "reduction-plan.ss" prepare-reduction-row)
+        (only-in "grounding-plan.ss"
                  prepare-grounding-atom prepare-grounding-fixed)
-        (only-in :gerbil-ascent/candidate/program candidate-variable?))
+        (only-in "program.ss" candidate-variable?))
 (export (struct-out stratified-rule) (struct-out stratified-clause)
         prepare-stratified-rule)
 
@@ -30,7 +30,7 @@
 ;;     ;; => a private plan without evidence or source rows
 ;;     ```
 ;;   %
-(def (prepare-stratified-rule rule)
+(def (prepare-stratified-rule (rule : :vector))
   (with (#(head body label) rule)
     (let (known (make-hash-table-eq size: (length body)))
       (make-stratified-rule (car head)
@@ -58,9 +58,7 @@
 
 ;;; Fuse required-binding admission with ordered rendering. A missing binding
 ;;; returns false before a row escapes; literal and false values remain distinct.
-;; : (forall (row) (-> (Head row) (-> Bindings (Maybe row))))
-;; : (-> InspectedHead CheckedHeadRenderer)
-(def (prepare-stratified-head head)
+(def (prepare-stratified-head (head : :list))
   (foldr
    (lambda (term next)
      (if (candidate-variable? term)

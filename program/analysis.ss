@@ -5,10 +5,17 @@
 ;;; Immutable declaration schema and rule-plan cache shared by evaluation engines.
 (import (only-in :gerbil/runtime/hash HashTable Locker make-locked-hash-table)
         (only-in :clan/poo/object .ref)
-        (only-in :gerbil-ascent/table/storage gerbil-ascent-storage-engine-extension))
+        (only-in "scheme-checked.ss" relational-scalar?)
+        (only-in "update-selection.ss" gerbil-ascent-update-eligible?)
+        (only-in :gerbil-ascent/core/positive-plan gerbil-ascent-pure-positive-plan?)
+        (only-in :gerbil-ascent/core/dependency-graph gerbil-ascent-graph-close!)
+        (only-in :gerbil-ascent/table/provider gerbil-ascent-canonical-hash-index-provider?)
+        (only-in :gerbil-ascent/table/storage gerbil-ascent-storage-engine-extension
+                 gerbil-ascent-canonical-set-storage-provider?))
 
-(export gerbil-ascent-program-analysis
-        gerbil-ascent-program-schema)
+(export gerbil-ascent-program-analysis gerbil-ascent-program-schema
+        gerbil-ascent-stable-scalar-schema? gerbil-ascent-scalar-set-plans?
+        gerbil-ascent-positive-rule-plans? gerbil-ascent-static-prefix-affected)
 
 ;; Program declarations are POO values. Their lowered rule plan is immutable
 ;; and can be shared; each evaluation still creates its own relation state.
@@ -27,8 +34,7 @@
 ;;; Keep the SDK HashTable adapter and the same lock on primitive operations.
 ;;; Primitive table access owns its lock. Declaration inspection and caller
 ;;; builders stay outside critical sections; failed builds publish nothing.
-;; : (-> Program Relations Rules (-> Analysis) Analysis)
-(def (gerbil-ascent-program-analysis program relations rules build)
+(def (gerbil-ascent-program-analysis program (relations : :list) (rules : :list) (build : :procedure))
   (let (cached (hash-get +program-analysis-cache+ program))
     (if (and cached
              (eq? relations (vector-ref cached 0))
@@ -40,8 +46,7 @@
 
 ;;; Schema cache keys include declaration identity, so replacing relations
 ;;; cannot reuse old names, arities, or provider dispatch slots.
-;; : (-> Program Relations ProgramSchema)
-(def (gerbil-ascent-program-schema program relations)
+(def (gerbil-ascent-program-schema program (relations : :list))
   (let (cached (hash-get +program-schema-cache+ program))
     (if (and cached (eq? relations (vector-ref cached 0)))
       cached
@@ -49,6 +54,7 @@
              (names (make-vector count #f))
              (arity (make-vector count #f))
              (field-checkers (make-vector count #f))
+             (field-predicates (make-vector count []))
              (positions (make-hash-table-eq))
              (index-providers (make-vector count #f))
              (storage-extensions (make-vector count #f))
@@ -75,6 +81,7 @@
              (vector-set! kinds index kind)
              (hash-put! positions name (+ index 1))
              (when (pair? predicates)
+               (vector-set! field-predicates index predicates)
                (vector-set! field-checkers index
                  (lambda (row)
                    (for-each
@@ -97,6 +104,50 @@
          relations (iota count))
         (let (fresh (vector relations names arity field-checkers positions
                             index-providers storage-extensions lattice-joins
-                            kinds storage-providers))
+                            kinds storage-providers field-predicates))
           (hash-put! +program-schema-cache+ program fresh)
           fresh)))))
+
+
+(def (gerbil-ascent-stable-scalar-schema? relations) => :boolean
+  ;; Only trusted scalar field predicates certify stable equality without
+  ;; scanning unchecked source values or invoking user code.
+  (using (relations :- :list)
+    (if (andmap
+         (lambda (relation)
+           (let (predicates (.ref relation 'field-predicates))
+             (and (or (zero? (.ref relation 'arity)) (pair? predicates))
+                  (andmap (lambda (predicate)
+                            (or (eq? predicate relational-scalar?) (eq? predicate exact-integer?)))
+                          predicates))))
+         relations)
+      #t #f)))
+
+(def (gerbil-ascent-scalar-set-plans? program analysis storage-providers index-providers lattice-joins) => :boolean
+  (using ((analysis :- :vector) (storage-providers :- :vector)
+          (index-providers :- :vector) (lattice-joins :- :vector))
+    (if (and (gerbil-ascent-update-eligible? program)
+             (andmap (lambda (plans)
+                       (andmap (lambda (rule) (gerbil-ascent-pure-positive-plan? (vector-ref rule 5)))
+                               plans))
+                     (vector->list (vector-ref analysis 5)))
+             (andmap gerbil-ascent-canonical-set-storage-provider? (vector->list storage-providers))
+             (andmap gerbil-ascent-canonical-hash-index-provider? (vector->list index-providers))
+             (andmap not (vector->list lattice-joins)))
+      #t #f)))
+
+(def (gerbil-ascent-positive-rule-plans? rule-plans) => :boolean
+  (using (rule-plans :- :list)
+    (if (andmap (lambda (rule)
+                  (andmap (lambda (clause) (eq? (vector-ref clause 0) 'atom))
+                          (vector-ref rule 1)))
+                rule-plans)
+      #t #f)))
+
+
+(def (gerbil-ascent-static-prefix-affected (analysis : :vector) (count : :fixnum)
+                                           (position-of : :procedure) (sources : :list))
+  (let (affected (make-vector count #f))
+    (for-each (lambda (name) (vector-set! affected (position-of name) #t)) sources)
+    (gerbil-ascent-graph-close! (vector-ref analysis 6) affected)
+    affected))

@@ -8,13 +8,13 @@
         (only-in "scheme-checked.ss" relational-scalar? relational-copy-rows)
         (only-in :std/list/list take)
         (only-in :std/list/list-builder with-list-builder))
-(export analyze-operator-graph operator-analysis-checked-rows operator-analysis-free-cache free-parameters
+(export operator-analysis operator-snapshot analyze-operator-graph operator-analysis-checked-rows operator-analysis-free-cache free-parameters
         capture-operator-transform operator-snapshot-transform operator-snapshot-checked-rows)
-(defstruct operator-analysis (checked-rows free-cache))
+(defstruct operator-analysis (checked-rows free-cache) final: #t)
 
 ;; Cached dependency lists are ordered identity sets. Reuse a complete spine
 ;; until a genuinely new dependency requires an owned result header.
-(def (merge-free-parameters left right)
+(def (merge-free-parameters (left : :list) (right : :list))
   (cond ((or (null? right) (eq? left right)) left)
         ((null? left) right)
         (else
@@ -28,14 +28,13 @@
              (with-list-builder (put!)
                (for-each put! left)
                (for-each put! (reverse! extra))))))))
-(def (unbind-free-parameter free parameter)
+(def (unbind-free-parameter (free : :list) (parameter :~ relational-op?))
   (if (memq parameter free) (filter (lambda (p) (not (eq? p parameter))) free) free))
 
 ;;; Compute lexical dependencies before consulting the shared compiler memo.
 ;;; Otherwise a child cached while its fix parameter is bound could be
 ;;; silently reused outside that fix and capture its private relation.
-;; : (-> RelationalOp (IdentityTable RelationalOp (List RelationalOp)) (List RelationalOp))
-(def (free-parameters node cache)
+(def (free-parameters (node :~ relational-op?) (cache :~ hash-table?))
   (let (cached (hash-get cache node))
     (if cached
       cached
@@ -63,8 +62,7 @@
 ;;; Public descriptor accessors expose mutable list/vector spines. Recheck
 ;;; the complete graph before scope analysis or emission; feedback uses a
 ;;; parameter node, never a pointer cycle in the descriptor graph itself.
-;; : (-> RelationalOp OperatorAnalysis)
-(def (analyze-operator-graph root)
+(def (analyze-operator-graph root) => operator-analysis
   (let ((states (make-hash-table-eq))
         (checked-rows (make-hash-table-eq)) (free-cache (make-hash-table-eq)))
     (def (reject) (error "invalid or mutated operator descriptor"))
@@ -138,8 +136,8 @@
 ;; A capture owns both the copied graph and the already detached validated rows.
 ;; No caller callback runs between analysis and copying. Transport rows when each
 ;; private source/mapping node is issued; do not reanalyze that owned graph.
-(defstruct operator-snapshot (transform checked-rows))
-(def (capture-operator-transform transform)
+(defstruct operator-snapshot (transform checked-rows) final: #t)
+(def (capture-operator-transform transform) => operator-snapshot
   (unless (relational-transform? transform) (error "expected a relation transformer"))
   (let* ((root (relational-op-apply transform
                  (relational-op-source (gensym 'snapshot-input)
@@ -148,7 +146,7 @@
          (memo (make-hash-table-eq))
          (functions (make-hash-table-eq))
          (copied-rows (make-hash-table-eq)))
-    (def (copy-transform original)
+    (def (copy-transform (original :~ relational-transform?))
       (or (hash-get functions original)
           (let (copied
                 (relational-op-function
@@ -158,7 +156,7 @@
                    (copy-node (relational-transform-body original)))))
             (hash-put! functions original copied)
             copied)))
-    (def (copy-node node)
+    (def (copy-node (node :~ relational-op?))
       (or (hash-get memo node)
           (let* ((inputs (relational-op-inputs node))
                  (data (relational-op-data node))

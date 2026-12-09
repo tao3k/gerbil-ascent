@@ -3,10 +3,10 @@
 ;;; Declaration descriptors and current protocol guards; no engine buffers.
 (import (only-in :std/list/list delete-duplicates/hash)
         (only-in :clan/poo/object .o .cc .ref .ref/cached object-revision)
-        (only-in :clan/poo/mop define-type element? validate Type. Any)
+        (only-in :clan/poo/type define-type element? validate Type. Any)
         (only-in :clan/poo/type Record)
-        (only-in :clan/poo/object-contract ObjectContract.)
-        (only-in :tao3k/yuanxu/object-types/contracts
+        (only-in :clan/poo/types/object-contract ObjectContract.)
+        (only-in :tao3k/yuanxu/types/contracts
                  YuanxuObjectContract. YuanxuContract.
                  yuanxu-predicate-contract)
         (only-in :gerbil-ascent/table/provider
@@ -38,17 +38,17 @@
   canonical-validation-current?
   canonical-value-check-current?)
 
-;; : (-> Symbol Procedure PredicateContract)
-(def (slot-contract identity predicate)
+(def (slot-contract (identity : :symbol) (predicate : :procedure))
   (yuanxu-predicate-contract identity predicate))
 
 (def +symbol+ (slot-contract 'ascent/symbol symbol?))
 (def +arity+ (slot-contract 'ascent/arity
                            (lambda (value)
                              (and (exact-integer? value) (<= 0 value)))))
-(def (gerbil-ascent-fact-limit? value)
-  (or (eqv? value +inf.0)
-      (and (exact-integer? value) (> value 0))))
+(def (gerbil-ascent-fact-limit? value) => :boolean
+  (if (or (eqv? value +inf.0)
+          (and (exact-integer? value) (> value 0)))
+    #t #f))
 (def +fact-budget+
   (slot-contract 'ascent/fact-budget gerbil-ascent-fact-limit?))
 (def +rows+ (slot-contract 'ascent/rows list?))
@@ -69,14 +69,14 @@
                  (lambda (value)
                    (or (gerbil-ascent-canonical-set-storage-provider? value)
                        (element? GerbilAscentStorageProviderContract value)))))
-(def (term-kind? value)
-  (memq value '(variable wildcard literal expression pattern)))
+(def (term-kind? value) => :boolean
+  (if (memq value '(variable wildcard literal expression pattern)) #t #f))
 (def +term-kind+ (slot-contract 'ascent/term-kind term-kind?))
 (def +any+ (slot-contract 'ascent/value (lambda (_value) #t)))
 (def +plan+ (slot-contract 'ascent/clause-plan procedure?))
-;; : (-> Symbol PredicateContract)
-(def (clause-kind? expected value) (eq? value expected))
-(def (clause-kind-contract kind)
+(def (clause-kind? (expected : :symbol) value) => :boolean
+  (if (eq? value expected) #t #f))
+(def (clause-kind-contract (kind : :symbol))
   (slot-contract 'ascent/clause-kind (cut clause-kind? kind <>)))
 
 ;;; Relation shape checks arity, source rows, and physical providers before

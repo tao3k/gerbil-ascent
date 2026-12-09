@@ -7,8 +7,8 @@
 ;;; Inspect inert proposal data, then lower the checked form into the
 ;;; trusted Scheme relational language. This module never evaluates a
 ;;; candidate-supplied procedure.
-(import (only-in :gerbil-ascent/candidate/datum reasoning-bounded-data? candidate-copy-pairs)
-        (only-in :gerbil-ascent/candidate/types
+(import (only-in "datum.ss" reasoning-bounded-data? candidate-copy-pairs)
+        (only-in "types.ss"
                  reasoning-snapshot-relations
                  make-reasoning-diagnostic make-candidate-rejection
                  make-reasoning-candidate reasoning-candidate-relations
@@ -16,38 +16,39 @@
                  reasoning-candidate-query reasoning-candidate-limits
                  +max-relations+ +max-rules+ +max-input-facts+
                  +max-derived-facts+ +max-output-facts+)
-        (only-in :gerbil-ascent/program/func
+        (only-in "../program/func.ss"
                  gerbil-ascent-relation gerbil-ascent-atom
                  gerbil-ascent-negation gerbil-ascent-rule
                  gerbil-ascent-program gerbil-ascent-construct-inert-program
                  gerbil-ascent-variable
                  gerbil-ascent-wildcard gerbil-ascent-literal)
-        (only-in :gerbil-ascent/program/scheme-checked
+        (only-in "../program/scheme-checked.ss"
                  relational-where relational-compute relational-reducer))
 
 (export scalar? candidate-variable? candidate-inspect candidate-program
         candidate-planner-path candidate-language-description)
 
-(def (scalar? value)
-  (or (exact-integer? value) (boolean? value) (symbol? value) (char? value)))
+(def (scalar? value) => :boolean
+  (if (or (exact-integer? value) (boolean? value) (symbol? value) (char? value))
+    #t #f))
 
-;; : (forall (a) (-> Symbol (List Datum) Datum a))
 ;;; Rejection exits inspection with a located diagnostic.
-(def (reject code path detail)
+(def (reject (code : :symbol) (path : :list) detail)
   (raise
    (make-candidate-rejection
     (make-reasoning-diagnostic code path detail))))
 
-;; : (-> Datum Boolean)
-(def (candidate-variable? value)
-  (and (symbol? value)
-       (let (spelling (symbol->string value))
-         (and (> (string-length spelling) 1)
-              (char=? (string-ref spelling 0) #\?)))))
+(def (candidate-variable? value) => :boolean
+  (if (and (symbol? value)
+           (let (spelling (symbol->string value))
+             (and (> (string-length spelling) 1)
+                  (char=? (string-ref spelling 0) #\?))))
+    #t #f))
 
-(def (candidate-term? value)
-  (and (scalar? value)
-       (not (eq? value '?))))
+(def (candidate-term? value) => :boolean
+  (if (and (scalar? value)
+           (not (eq? value '?)))
+    #t #f))
 
 ;;; Keep the data grammar restricted to fixed, inspectable operations from
 ;;; the trusted Scheme DSL. No candidate procedure or operator body runs.
@@ -128,8 +129,8 @@
 
 ;;; One inspection owns name resolution and source/derived write authority.
 ;;; Public candidate records stay inert; these indexes never escape inspection.
-(defstruct candidate-declaration (arity source?))
-(def (candidate-schema source derived)
+(defstruct candidate-declaration (arity source?) final: #t)
+(def (candidate-schema (source : :list) (derived : :list))
   (let (schema (make-hash-table-eq))
     (for-each
      (lambda (entry)
@@ -146,11 +147,11 @@
      derived)
     schema))
 
-(def (candidate-bind! bound term)
+(def (candidate-bind! (bound :~ hash-table?) term)
   (when (logic-variable? term) (hash-put! bound term #t))
   bound)
 
-(def (atom-check atom schema path)
+(def (atom-check atom (schema :~ hash-table?) (path : :list))
   (unless (and (list? atom) (pair? atom) (symbol? (car atom)))
     (reject 'invalid-atom path atom))
   (let (declaration (hash-get schema (car atom)))
@@ -164,10 +165,10 @@
          (reject 'invalid-term (append path (list 'term position)) term)))
      (cdr atom) (iota (length (cdr atom)) 1))))
 
-(def (logic-variable? value)
-  (and (candidate-variable? value) (not (eq? value '?_))))
+(def (logic-variable? value) => :boolean
+  (if (and (candidate-variable? value) (not (eq? value '?_))) #t #f))
 
-(def (require-bound-inputs inputs bound path)
+(def (require-bound-inputs (inputs : :list) (bound :~ hash-table?) (path : :list))
   (for-each
    (lambda (input position)
      (unless (and (logic-variable? input) (hash-get bound input))
@@ -199,7 +200,7 @@
          '(diagnostic-index-base 1)
          '(scope syntax-description-not-source-authority-or-task-intent))))
 
-(def (checked-operation form mode bound path)
+(def (checked-operation form (mode : :symbol) (bound :~ hash-table?) (path : :list))
   (unless (and (list? form) (pair? form) (symbol? (car form)))
     (reject 'invalid-operator path form))
   (let ((operation (car form))
@@ -214,7 +215,7 @@
 ;;; negation and fixed scalar tests only read prior bindings; computation
 ;;; and reduction add one fresh binding. The planner remains authoritative
 ;;; for combined dependencies and aggregate stratum requirements.
-(def (candidate-check-body-clause clause schema bound path)
+(def (candidate-check-body-clause clause (schema :~ hash-table?) (bound :~ hash-table?) (path : :list))
   (unless (and (list? clause) (pair? clause) (symbol? (car clause)))
     (reject 'invalid-body-clause path clause))
   (case (car clause)
@@ -336,11 +337,11 @@
    ((candidate-variable? term) (gerbil-ascent-variable term))
    (else (gerbil-ascent-literal term))))
 
-(def (candidate-atom->object atom)
+(def (candidate-atom->object (atom : :list))
   (gerbil-ascent-atom
    (car atom) (map candidate-term->object (cdr atom))))
 
-(def (candidate-body->object clause)
+(def (candidate-body->object (clause : :list))
   (case (car clause)
     ((not)
      (let (atom (cadr clause))
@@ -361,7 +362,7 @@
 
 ;;; Group once, then restore each source's candidate order at publication.
 ;;; Rows and duplicate occurrences are retained; no source authority is added.
-(def (candidate-fact-partition facts)
+(def (candidate-fact-partition (facts : :list))
   (and (pair? facts)
        (let (groups (make-hash-table-eq))
          (for-each

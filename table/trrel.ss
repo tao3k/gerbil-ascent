@@ -7,23 +7,21 @@
 
 (import (only-in "trrel-uf.ss" gerbil-ascent-trrel-uf-extension))
 
-(export gerbil-ascent-trrel-state
+(export trrel-state gerbil-ascent-trrel-state
         gerbil-ascent-trrel-extension
         gerbil-ascent-trrel-uf-extension)
 
 ;;; The public constructor returns an opaque provider state. Its private
 ;;; record names the membership and directional indexes; each run owns all
 ;;; three tables and extension functions alone update their contents.
-(defstruct trrel-state (known predecessors successors))
+(defstruct trrel-state (known predecessors successors) final: #t)
 
-;; : (-> TransitiveClosureState)
-(def (gerbil-ascent-trrel-state)
+(def (gerbil-ascent-trrel-state) => trrel-state
   (make-trrel-state (make-hash-table) (make-hash-table) (make-hash-table)))
 
 ;;; A loose product bound admits the common path without a planning table.
 ;;; The uncertain path preflights all rows before mutating retained indexes.
-;; : (-> TransitiveClosureState Row Nat Boolean Rows)
-(def (gerbil-ascent-trrel-extend state row budget reflexive?)
+(def (gerbil-ascent-trrel-extend (state : trrel-state) (row : :list) (budget : :integer) (reflexive? : :boolean))
   (let* ((width (length row))
          (_ (unless (memq width '(2 3))
               (error "ASCENT trrel requires two or three columns" row)))
@@ -102,6 +100,5 @@
       (for-each commit-fact! added))
     (reverse added)))
 
-;; : (-> TransitiveClosureState Rows Rows Row Nat Rows)
-(def (gerbil-ascent-trrel-extension state _all _pending row budget)
+(def (gerbil-ascent-trrel-extension (state : trrel-state) _all _pending (row : :list) (budget : :integer))
   (gerbil-ascent-trrel-extend state row budget #f))

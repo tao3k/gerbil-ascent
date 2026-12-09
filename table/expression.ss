@@ -26,9 +26,7 @@
 
 (export gerbil-ascent-table-expression-prototype)
 
-;; : (-> RelationExpression (-> SourceVisitor NeighborVisitor (Maybe NeighborRows) Result) Result)
-;; : (forall (a) (-> RelationExpression (-> SourceVisitor NeighborVisitor (Maybe NeighborRows) a) a))
-(def (with-relation-view self consume)
+(def (with-relation-view self (consume : :procedure))
   (let* ((view (.ref self 'indexed-source)) (neighbors (.ref self 'right-index)))
     (consume (vector-ref view 0) neighbors
              (and (eq? neighbors (vector-ref view 2)) (vector-ref view 1)))))

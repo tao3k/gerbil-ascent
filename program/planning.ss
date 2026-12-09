@@ -18,8 +18,7 @@
 ;;; rows or allocating storage state, indexes, variable frames or timers.
 ;;; The result retains declarations; its vector layout is shared with the cache
 ;;; and engine.
-;; : (-> Relations Rules ProgramSchema (Maybe PlanErrorCallback) Analysis)
-(def (gerbil-ascent-prepare-program relations rules schema on-plan-error)
+(def (gerbil-ascent-prepare-program (relations : :list) (rules : :list) (schema : :vector) on-plan-error) => :vector
   (let* ((names (vector-ref schema 1))
          (arity (vector-ref schema 2))
          (positions (vector-ref schema 4))
@@ -68,8 +67,7 @@
 
 ;;; Group each rule's heads once instead of rescanning every rule in every
 ;;; stratum. Reverse both accumulators to retain head and source-rule order.
-;; : (-> RulePlans Strata ActiveRulesByStratum)
-(def (active-rules plans strata)
+(def (active-rules (plans : :list) (strata : :vector))
   (let* ((highest (if (zero? (vector-length strata)) -1
                      (apply max (vector->list strata))))
          (active (make-vector (+ highest 1) [])))
@@ -101,10 +99,9 @@
   (when callback (callback path failure))
   (raise failure))
 
-;; : (-> Head (-> Symbol Boolean) (-> Atom AtomPlan) AtomPlan)
 ;;; A head may only read variables made available by prior body clauses.
 ;;; Heads and body clauses resolve against the same validated schema.
-(def (head-plan head bound? atom-plan)
+(def (head-plan head (bound? : :procedure) (atom-plan : :procedure))
   (unless (and (object? head)
                (eq? (.ref head 'ascent-clause-kind) 'atom))
     (error "invalid ASCENT rule head" head))
@@ -128,8 +125,7 @@
 
 ;;; Body order determines which variables are bound for later clauses.
 ;;; Only the planner computes this order; diagnostics observe its failures.
-;; : (-> Rule Nat (-> Atom AtomPlan) (Maybe PlanErrorCallback) RulePlan)
-(def (gerbil-ascent-prepare-rule rule rule-index atom-plan on-plan-error)
+(def (gerbil-ascent-prepare-rule rule (rule-index : :fixnum) (atom-plan : :procedure) on-plan-error) => :vector
   (unless (object? rule)
     (error "invalid ASCENT rule declaration" rule))
   (let* ((body (.ref rule 'body))

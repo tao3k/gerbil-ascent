@@ -4,7 +4,7 @@
 (import :gerbil-ascent/program/func :gerbil-ascent/program/session
         (only-in :clan/poo/object .ref))
 (export main)
-(def (solve edges)
+(def (solve (edges : :list))
   (let* ((x (gerbil-ascent-variable 'x)) (y (gerbil-ascent-variable 'y)) (z (gerbil-ascent-variable 'z))
          (program (gerbil-ascent-program
            (list (gerbil-ascent-relation 'edge 2 edges) (gerbil-ascent-relation 'reach 2 []))

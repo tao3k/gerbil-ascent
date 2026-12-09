@@ -8,9 +8,12 @@
 ;;; the evaluator preflights returned batches before committing its own rows.
 (import (only-in :gerbil-ascent/core/relation-view gerbil-ascent-row-count)
         (only-in :gerbil/runtime/gambit fx-)
-        (only-in :clan/poo/object .o .ref seal-object!)
-        (only-in :clan/poo/mop .defgeneric define-type validate)
-        (only-in :tao3k/yuanxu/object-types/contracts
+        (only-in :clan/poo/object .o .ref .call seal-object!)
+        (only-in "funs.ss" gerbil-ascent-index-row-snapshot
+                 gerbil-ascent-index-row-snapshot/arity)
+        (only-in :clan/poo/mop .defgeneric)
+        (only-in :clan/poo/type define-type validate)
+        (only-in :tao3k/yuanxu/types/contracts
                  YuanxuObjectContract.
                  yuanxu-predicate-contract)
         (only-in "eqrel.ss" gerbil-ascent-eqrel-state
@@ -24,7 +27,7 @@
                  gerbil-ascent-trrel-uf-cycle-vertices gerbil-ascent-trrel-uf-commit-source-cycle!
                  gerbil-ascent-trrel-uf-insert! gerbil-ascent-trrel-uf-freeze gerbil-ascent-trrel-uf-count-insert!))
 
-(export gerbil-ascent-storage-initialize-uf! gerbil-ascent-canonical-view-storage-provider? gerbil-ascent-storage-eqrel-state?
+(export storage-readiness-state storage-state-owner gerbil-ascent-storage-initialize-uf! gerbil-ascent-canonical-view-storage-provider? gerbil-ascent-storage-eqrel-state?
         gerbil-ascent-storage-publish-view! gerbil-ascent-canonical-uf-storage-provider?
         gerbil-ascent-storage-view-extension! gerbil-ascent-storage-freeze-view
         GerbilAscentStorageProviderContract
@@ -60,7 +63,7 @@
 
 ;; : (-> StorageProvider StorageState)
 (def (gerbil-ascent-storage-make-state provider)
-  ((.ref provider '.make-state)))
+  (.call provider .make-state))
 
 ;;; Admit a newest-first source-log prefix against Set membership. On an
 ;;; empty Set, a unique whole log is already the correct row spine and can be
@@ -81,7 +84,7 @@
 ;;       ;; => the accepted row list and its membership table
 ;;       ```
 ;;     %
-(def (gerbil-ascent-set-batch-admit! source-log count seen share-source?)
+(def (gerbil-ascent-set-batch-admit! (source-log : :list) (count : :fixnum) (seen :~ hash-table?) share-source?)
   (def (admit present)
     (let (source-order
           (let collect ((cursor source-log) (left count) (ordered []))
@@ -144,8 +147,8 @@
 ;;       ;; => #t for the original exported default
 ;;       ```
 ;;     %
-(def (gerbil-ascent-canonical-set-storage-provider? value)
-  (eq? value +canonical-set-storage-provider+))
+(def (gerbil-ascent-canonical-set-storage-provider? value) => :boolean
+  (if (eq? value +canonical-set-storage-provider+) #t #f))
 
 (def gerbil-ascent-eqrel-storage-provider
   (validate GerbilAscentStorageProviderContract
@@ -181,12 +184,10 @@
 (defstruct storage-readiness-state (unready pending) final: #t)
 (defstruct storage-state-owner (value phase readiness) final: #t)
 
-;; : (-> StorageReadiness)
-(def (make-storage-readiness) (make-storage-readiness-state 0 []))
+(def (make-storage-readiness) => storage-readiness-state (make-storage-readiness-state 0 []))
 
 ;; One phase transition owns both local readiness and the engine's summary.
-;; : (-> StorageOwner Symbol Void)
-(def (storage-state-transition! (state :- storage-state-owner) phase)
+(def (storage-state-transition! (state :- storage-state-owner) (phase : :symbol))
   (unless (eq? state.phase phase)
     (when state.readiness
       (using (ready state.readiness :- storage-readiness-state)
@@ -199,12 +200,10 @@
           (when (= ready.unready 0) (set! ready.pending []))))))
     (set! state.phase phase)))
 
-;; : (-> StorageReadiness Void)
 (def (gerbil-ascent-storage-check-readiness! (ready :- storage-readiness-state))
   (unless (= ready.unready 0) (error "ASCENT storage state requires source replay")))
 
 ;; Only the complete source/round publisher may restore touched owners.
-;; : (-> StorageReadiness Void)
 (def (gerbil-ascent-storage-admit-readiness! (ready :- storage-readiness-state))
   (for-each gerbil-ascent-storage-admit-state! ready.pending))
 
@@ -213,7 +212,7 @@
     (if (gerbil-ascent-canonical-set-storage-provider? provider) state
       (make-storage-state-owner state 'ready readiness))))
 
-(def (gerbil-ascent-storage-owned-states states)
+(def (gerbil-ascent-storage-owned-states (states : :vector))
   (filter storage-state-owner? (vector->list states)))
 
 (def (gerbil-ascent-storage-check-state! state)
@@ -225,12 +224,9 @@
   (when (storage-state-owner? state)
     (storage-state-transition! state 'ready)))
 
-(def (owned-storage-rows rows)
-  (map (lambda (row) (map values row)) rows))
-
 ;;; One readiness protocol for mutable native and custom state. Native kernels
 ;;; still receive their raw state and borrowed rows; custom dispatch owns spines.
-(def (call-with-storage-state state invoke)
+(def (call-with-storage-state state (invoke : :procedure))
   (when (storage-state-owner? state)
     (when (eq? (storage-state-owner-phase state) 'failed)
       (error "ASCENT storage state requires source replay"))
@@ -260,39 +256,28 @@
 ;;     ;; => the canonical native extension procedure
 ;;     ```
 ;;   %
-(def (gerbil-ascent-storage-extension provider width)
+(def (gerbil-ascent-storage-extension provider (width : :fixnum))
   (let (extend (.ref provider '.extend-rows))
     (if (memq provider +native-storage-providers+)
       extend
-      (lambda (state all pending row budget)
-        (call-with-storage-state
-         state
-         (lambda (raw-state)
-           (let* ((owned-all (owned-storage-rows all))
-                  (owned-pending (if (eq? all pending) owned-all
-                                   (owned-storage-rows pending)))
-                  (expanded (extend raw-state owned-all owned-pending
-                                    (map values row) budget)))
-             (unless (list? expanded)
-               (error "ASCENT storage provider returned non-list rows"))
-             ;; Bound row shape traversal before copying or field callbacks.
-             (for-each
-              (lambda (stored)
-                (let loop ((remaining stored) (left width))
-                  (if (= left 0)
-                    (unless (null? remaining)
-                      (error "invalid ASCENT storage provider row"))
-                    (if (pair? remaining)
-                      (loop (cdr remaining) (- left 1))
-                      (error "invalid ASCENT storage provider row")))))
-              expanded)
-             (owned-storage-rows expanded))))))))
+      (let (invalid-row (lambda () (error "invalid ASCENT storage provider row")))
+        (lambda (state all pending row budget)
+          (call-with-storage-state
+            state
+            (lambda (raw-state)
+              (let* ((owned-all (gerbil-ascent-index-row-snapshot all))
+                     (owned-pending (if (eq? all pending) owned-all
+                                      (gerbil-ascent-index-row-snapshot pending)))
+                     (expanded (extend raw-state owned-all owned-pending
+                                       (list-copy row) budget)))
+                (unless (list? expanded)
+                  (error "ASCENT storage provider returned non-list rows"))
+                (gerbil-ascent-index-row-snapshot/arity expanded width invalid-row)))))))))
 
 ;;; The schema selects engine dispatch separately from the raw graph API.
 ;;; Canonical Set has no mutable storage state. Other native kernels borrow
 ;;; admitted rows without copying, but their readiness lasts through publication.
-;; : (-> StorageProvider Nat StorageExtension)
-(def (gerbil-ascent-storage-engine-extension provider width)
+(def (gerbil-ascent-storage-engine-extension provider (width : :fixnum))
   (if (and (memq provider +native-storage-providers+)
            (not (gerbil-ascent-canonical-set-storage-provider? provider)))
     (let (extend (.ref provider '.extend-rows))
@@ -301,32 +286,31 @@
           (lambda (raw-state) (extend raw-state all pending row budget)))))
     (gerbil-ascent-storage-extension provider width)))
 
-(def (gerbil-ascent-canonical-view-storage-provider? provider)
-  (or (eq? provider +canonical-eqrel-storage-provider+)
-      (gerbil-ascent-canonical-uf-storage-provider? provider)))
-(def (gerbil-ascent-storage-eqrel-state? state)
-  (and (storage-state-owner? state)
-       (gerbil-ascent-eqrel-state? (storage-state-owner-value state))))
+(def (gerbil-ascent-canonical-view-storage-provider? provider) => :boolean
+  (if (or (eq? provider +canonical-eqrel-storage-provider+)
+          (gerbil-ascent-canonical-uf-storage-provider? provider))
+    #t #f))
+(def (gerbil-ascent-storage-eqrel-state? state) => :boolean
+  (if (and (storage-state-owner? state)
+           (gerbil-ascent-eqrel-state? (storage-state-owner-value state)))
+    #t #f))
 (def +canonical-eqrel-storage-provider+ gerbil-ascent-eqrel-storage-provider)
 (def +canonical-uf-storage-provider+ gerbil-ascent-trrel-uf-storage-provider)
-;; : (-> StorageProvider Boolean)
-(def (gerbil-ascent-canonical-uf-storage-provider? provider)
-  (eq? provider +canonical-uf-storage-provider+))
-;; : (-> StorageOwner Row Natural FrozenView)
-(def (gerbil-ascent-storage-view-extension! state row budget)
+(def (gerbil-ascent-canonical-uf-storage-provider? provider) => :boolean
+  (if (eq? provider +canonical-uf-storage-provider+) #t #f))
+(def (gerbil-ascent-storage-view-extension! state (row : :list) (budget : :integer))
   (call-with-storage-state state
     (lambda (raw) (if (gerbil-ascent-eqrel-state? raw)
                     (gerbil-ascent-eqrel-insert! raw row budget)
                     (gerbil-ascent-trrel-uf-insert! raw row budget)))))
-;; : (-> StorageOwner FrozenView)
-(def (gerbil-ascent-storage-freeze-view state (indexed? #t))
+(def (gerbil-ascent-storage-freeze-view (state : storage-state-owner) (indexed? #t))
   (when (eq? (storage-state-owner-phase state) 'failed)
     (error "ASCENT storage state requires source replay"))
   (let (raw (storage-state-owner-value state))
     (if (gerbil-ascent-eqrel-state? raw)
       (gerbil-ascent-eqrel-freeze raw indexed?)
       (gerbil-ascent-trrel-uf-freeze raw indexed?))))
-(def (gerbil-ascent-storage-publish-view! state frontier count indexed?)
+(def (gerbil-ascent-storage-publish-view! (state : storage-state-owner) frontier (count : :integer) indexed?)
   (when (eq? (storage-state-owner-phase state) 'failed)
     (error "ASCENT storage state requires source replay"))
   (if (gerbil-ascent-storage-eqrel-state? state)
@@ -353,7 +337,7 @@
 ;;     ;; => 3 materialized rows, with the private owner awaiting admission
 ;;     ```
 ;;   %
-(def (gerbil-ascent-storage-initialize-uf! state rows check-source! count output-limit
+(def (gerbil-ascent-storage-initialize-uf! state (rows : :list) (check-source! : :procedure) (count : :integer) (output-limit : :integer)
                                           (pure-binary-source? #f))
   (call-with-storage-state state
     (lambda (raw)
@@ -373,7 +357,7 @@
                     (admit (cdr pending) (+ index 1) next))))))
           (initialize-uf-rows! raw rows check-source! count output-limit))))))
 
-(def (initialize-uf-rows! raw rows check-source! count output-limit)
+(def (initialize-uf-rows! (raw :~ hash-table?) (rows : :list) (check-source! : :procedure) (count : :integer) (output-limit : :integer))
   (def previous #f)
   ;; A bounded, batch-local witness records successful injections only.
   ;; UF closure is monotone; intervening admissions cannot invalidate it.

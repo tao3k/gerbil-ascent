@@ -1,23 +1,23 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-(import (only-in :gerbil-ascent/candidate/datum reasoning-bounded-data? candidate-copy-pairs)
-        (only-in :gerbil-ascent/candidate/types
+(import (only-in "datum.ss" reasoning-bounded-data? candidate-copy-pairs)
+        (only-in "types.ss"
                  reasoning-snapshot-identity reasoning-snapshot-generation reasoning-snapshot-digest
                  reasoning-snapshot-content-digest reasoning-snapshot-relations
                  reasoning-candidate-relations reasoning-candidate-facts reasoning-candidate-rules
                  reasoning-candidate-query reasoning-candidate-limits)
-        (only-in :gerbil-ascent/candidate/program candidate-variable?)
-        (only-in :gerbil-ascent/candidate/funs candidate-bind-atom
+        (only-in "program.ss" candidate-variable?)
+        (only-in "funs.ss" candidate-bind-atom
                  candidate-fixed-clause candidate-required-entry)
-        (only-in :gerbil-ascent/candidate/finite-evidence candidate-verified-finite-closure))
+        (only-in "finite-evidence.ss" candidate-verified-finite-closure))
 (export candidate-stratified-provenance candidate-verify-stratified-provenance
         stratified-provenance? stratified-provenance-status stratified-provenance-nodes
         stratified-provenance-edges stratified-provenance-roots)
 
 ;;; Finite recursive equations, with exact completed lower-stratum observations.
 ;;; This represents all grounded alternatives, rather than one founded tree.
-(defstruct stratified-provenance (status stamp nodes edges roots))
+(defstruct stratified-provenance (status stamp nodes edges roots) final: #t)
 ;;; Boundary: bind graph identity to the complete source and candidate input.
 ;; : (forall (s p d) (-> s p d Digest))
 ;; : (-> ReasoningSnapshot CandidateSpec Digest Digest)
@@ -29,9 +29,7 @@
          (reasoning-candidate-rules spec) (reasoning-candidate-query spec)
          (reasoning-candidate-limits spec))))
 ;;; Grounding requires every named variable to have a verified binding.
-;; : (forall (v) (-> [v] [(Pair Symbol v)] [v]))
-;; : (-> CandidateTerms Bindings GroundTerms)
-(def (ground-terms terms bindings)
+(def (ground-terms (terms : :list) (bindings : :list))
   (map (lambda (term)
          (if (and (candidate-variable? term) (not (eq? term '?_)))
              (cdr (candidate-required-entry term bindings)) term)) terms))
@@ -64,14 +62,15 @@
         (make-stratified-provenance verdict #f [] [] [])
         (let ((nodes []) (by-row (make-hash-table)) (by-relation (make-hash-table-eq))
               (edges []) (roots []) (steps 0) (node-count 0) (edge-count 0) (bounded? #f))
-          (def (step!)
+          (def (step!) => :boolean
             (set! steps (+ steps 1))
-            (when (> steps graph-budget) (set! bounded? #t)) (not bounded?))
-          (def (node-id name row)
+            (when (> steps graph-budget) (set! bounded? #t))
+            (if (not bounded?) #t #f))
+          (def (node-id (name : :symbol) (row : :list))
             (let (id (hash-get by-row (cons name row)))
               (unless id (error "verified closure missing grounded graph node" name row)) id))
-          (def (relation-nodes name) (or (hash-get by-relation name) []))
-          (def (add-edge! output kind label witnesses)
+          (def (relation-nodes (name : :symbol)) (or (hash-get by-relation name) []))
+          (def (add-edge! output (kind : :symbol) label (witnesses : :list))
             (when (and (not bounded?) (step!))
               (let (edge (list output kind label (candidate-copy-pairs witnesses)))
                 (unless (member edge edges)
@@ -97,7 +96,7 @@
               (add-edge! (node-id (vector-ref fact 0) (vector-ref fact 1))
                          'candidate (vector-ref fact 2) [])) (reasoning-candidate-facts spec))
             (for-each (lambda (rule position)
-              (def (walk clauses bindings witnesses)
+              (def (walk (clauses : :list) (bindings : :list) (witnesses : :list))
                 (when (and (not bounded?) (step!))
                   (if (null? clauses)
                       (let* ((head (vector-ref rule 0))

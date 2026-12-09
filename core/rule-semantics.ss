@@ -10,7 +10,7 @@
         (only-in :std/list/list-builder with-list-builder)
         (only-in "dependency-graph.ss" gerbil-ascent-graph-components))
 
-(export gerbil-ascent-rule-strata
+(export rule-read gerbil-ascent-rule-strata
         gerbil-ascent-rule-successors
         gerbil-ascent-lattice-feeds-relation?
         gerbil-ascent-delta-positions
@@ -34,8 +34,7 @@
          (let (source (vector-ref (vector-ref clause 1) 0)) body ...)))) clauses))
 ;;; Preserve clause order in a detached spine for this rule's head expansion.
 ;;; The builder is invocation-local; repeated heads reuse only kind/source data.
-;; : (-> Clauses [RuleRead])
-(def (prepare-rule-reads body)
+(def (prepare-rule-reads (body : :list))
   (with-list-builder (collect)
     (for-rule-reads body (kind source)
       (collect (make-rule-read kind source)))))
@@ -46,7 +45,6 @@
     body ...))
 
 ;; gerbil-ascent-rule-successors
-;;   : (-> RulePlans Nat DenseAdjacency)
 ;;   | doc m%
 ;;       Compile source-to-head invalidation edges from admitted rule plans.
 ;;       Positive, negative and aggregate reads affect every head. Non-reading
@@ -59,7 +57,7 @@
 ;;       (gerbil-ascent-rule-successors [] 2) ;; => #(() ())
 ;;       ```
 ;;     %
-(def (gerbil-ascent-rule-successors plans count)
+(def (gerbil-ascent-rule-successors (plans : :list) (count : :fixnum))
   (let (successors (make-vector count []))
     (for-each
      (lambda (rule)
@@ -75,36 +73,37 @@
 (def (gerbil-ascent-lattice-key row)
   (unless (pair? row)
     (error "invalid ASCENT lattice row" row))
-  (butlast row))
+  (using (row :- :pair)
+    (butlast row)))
 
-(def (gerbil-ascent-lattice-value row)
+(def (gerbil-ascent-lattice-value (row : :pair))
   (last row))
 
-(def (gerbil-ascent-joined-row key value)
+(def (gerbil-ascent-joined-row (key : :list) value)
   (append key (list value)))
 
-(def (gerbil-ascent-lattice-feeds-relation? rule-plans kinds)
+(def (gerbil-ascent-lattice-feeds-relation? (rule-plans : :list) (kinds : :vector)) => :boolean
   ;; A lattice refinement can invalidate rows already emitted by an ordinary
   ;; relation that reads its value. Retained source updates must recompute that
   ;; relation from the accepted source snapshot.
-  (ormap
-   (lambda (rule)
-     (and (ormap (lambda (head)
-                   (eq? (vector-ref kinds (vector-ref head 0)) 'relation))
-                 (vector-ref rule 0))
-          (ormap (lambda (clause)
-                   (and (eq? (vector-ref clause 0) 'atom)
-                        (eq? (vector-ref kinds
-                                         (vector-ref (vector-ref clause 1) 0))
-                             'lattice)))
-                 (vector-ref rule 1))))
-   rule-plans))
+  (if (ormap
+       (lambda (rule)
+         (and (ormap (lambda (head)
+                       (eq? (vector-ref kinds (vector-ref head 0)) 'relation))
+                     (vector-ref rule 0))
+              (ormap (lambda (clause)
+                       (and (eq? (vector-ref clause 0) 'atom)
+                            (eq? (vector-ref kinds
+                                             (vector-ref (vector-ref clause 1) 0))
+                                 'lattice)))
+                     (vector-ref rule 1))))
+       rule-plans)
+    #t #f))
 
 ;;; Negative, aggregate, and lattice-to-relation edges require a later
 ;;; stratum. A strict edge inside an SCC is invalid. The SCC condensation
 ;;; order then propagates the minimum strata in one pass over the edges.
 ;; gerbil-ascent-rule-strata
-;;   : (-> RulePlans Nat RelationKinds Strata)
 ;;   | doc m%
 ;;       Assign the minimum valid stratum to each declared relation.
 ;;
@@ -115,7 +114,7 @@
 ;;       ;; => a vector containing stratum 0
 ;;       ```
 ;;     %
-(def (gerbil-ascent-rule-strata rule-plans relation-count kinds)
+(def (gerbil-ascent-rule-strata (rule-plans : :list) (relation-count : :fixnum) (kinds : :vector))
   (let ((strata (make-vector relation-count 0))
         (dependencies []))
     ;; Decide whether any dependency needs a later stratum before constructing
@@ -202,7 +201,6 @@
 ;;; Delta positions count only positive atom scans; guards and generators do
 ;;; not introduce a relation index into the semi-naive rule plan.
 ;; gerbil-ascent-delta-positions
-;;   : (-> Clauses Strata Nat (List Nat))
 ;;   | doc m%
 ;;       Select body atom positions that read the current stratum's delta.
 ;;
@@ -213,7 +211,7 @@
 ;;       ;; => an empty position list
 ;;       ```
 ;;     %
-(def (gerbil-ascent-delta-positions body strata stratum)
+(def (gerbil-ascent-delta-positions (body : :list) (strata : :vector) (stratum : :fixnum))
   (let loop ((remaining body) (depth 0) (selected []))
     (if (null? remaining)
       (reverse selected)

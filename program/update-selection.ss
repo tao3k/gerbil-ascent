@@ -6,6 +6,7 @@
 ;;; reuse capsules, mutable rows, budget accounting and atomic publication.
 (import (only-in :std/list/list-builder with-list-builder)
         (only-in "source-log.ss" gerbil-ascent-source-log-equal?)
+        (only-in "source-cut.ss" gerbil-ascent-source-cut-scalar?)
         (only-in "source-snapshot.ss" gerbil-ascent-source-log-snapshot-equal?
                  gerbil-ascent-source-snapshot-scalar?)
         (only-in "activation.ss" gerbil-ascent-activate-rule)
@@ -16,15 +17,14 @@
         (only-in :gerbil-ascent/core/dependency-graph gerbil-ascent-graph-close!)
         (only-in :gerbil-ascent/table/provider gerbil-ascent-canonical-hash-index-provider?)
         (only-in :gerbil-ascent/table/storage gerbil-ascent-canonical-set-storage-provider?))
-(export gerbil-ascent-update-eligible? gerbil-ascent-update-selection
+(export gerbil-ascent-update-eligible? gerbil-ascent-actor-update-eligible?
+        gerbil-ascent-update-selection
         gerbil-ascent-update-active-plans gerbil-ascent-select-rule-plans)
 
 ;; gerbil-ascent-update-eligible?
-;; : (forall (p s) (-> p (Maybe s) Boolean))
-;; : (-> Program (Maybe SourceSnapshot) Boolean)
 ;; | doc m%
-;;     Check declaration eligibility without constructing a source snapshot,
-;;     reading rows or computing dependency closure. Rule callbacks and lattice
+;;     Check declaration eligibility without constructing a source snapshot
+;;     or computing dependency closure. Rule callbacks and lattice
 ;;     joins must be registered closed procedures; storage and index providers
 ;;     must be the built-ins. This predicate invokes no callback. Only
 ;;     immutable scalar source and literal values may enter completed-result
@@ -41,58 +41,74 @@
 ;;     ;; => #t for declarations supporting completed-closure reuse
 ;;     ```
 ;;   %
-(def (gerbil-ascent-update-eligible? candidate (source-cut #f))
-  (def (pure-terms? terms)
-    (andmap (lambda (term)
-              (let (kind (.ref term 'kind))
-                (and (memq kind '(variable wildcard literal))
-                     (or (not (eq? kind 'literal))
-                         (relational-scalar? (.ref term 'value)))))) terms))
-  (def (trusted-field? predicate)
-    (or (eq? predicate relational-scalar?)
-        (eq? predicate exact-integer?)))
-  (def (scalar-source? relation index)
+(def (gerbil-ascent-update-eligible? candidate (source-snapshot #f)) => :boolean
+  (update-eligible? candidate source-snapshot #f))
+
+;; The Actor caller pairs this cut with the declarations used by its engine.
+;; Only the cut's values participate in initialization. Predicates, providers
+;; and rules still pass the same current eligibility checks.
+(def (gerbil-ascent-actor-update-eligible? candidate cut) => :boolean
+  (if (and (gerbil-ascent-source-cut-scalar? cut)
+           (update-eligible? candidate #f #t))
+    #t #f))
+
+(def (update-eligible? candidate source-snapshot actor-scalar?) => :boolean
+  (def (pure-terms? terms) => :boolean
+    (using (terms :- :list)
+      (if (andmap (lambda (term)
+                    (let (kind (.ref term 'kind))
+                      (and (memq kind '(variable wildcard literal))
+                           (or (not (eq? kind 'literal))
+                               (relational-scalar? (.ref term 'value)))))) terms)
+        #t #f)))
+  (def (trusted-field? predicate) => :boolean
+    (if (or (eq? predicate relational-scalar?)
+            (eq? predicate exact-integer?))
+      #t #f))
+  (def (scalar-source? relation (index : :fixnum)) => :boolean
     (let (predicates (.ref relation 'field-predicates))
-      (and (andmap trusted-field? predicates)
-           ;; Core declarations may omit field checks. Their row spines are
-           ;; owned by Session, but nested values remain caller-owned. Scan
-           ;; only this unchecked case; checked scalar declarations already
-           ;; established the invariant during source admission.
-           (or (pair? predicates)
-               (and source-cut
-                    (gerbil-ascent-source-snapshot-scalar?
-                     source-cut candidate index (.ref relation 'rows)))
-               (andmap (lambda (row) (andmap relational-scalar? row))
-                       (.ref relation 'rows))))))
-  (def (stable-clause? clause)
-    (case (.ref clause 'ascent-clause-kind)
-      ((atom negation) (pure-terms? (.ref clause 'terms)))
-      ((aggregate) (and (pure-terms? (.ref clause 'terms))
-                        (not (.ref clause 'output-pattern))
-                        (relational-stable-procedure? (.ref clause 'aggregate))))
-      ((guard) (relational-stable-procedure? (.ref clause 'predicate)))
-      ((binding) (relational-stable-procedure? (.ref clause 'compute)))
-      (else #f)))
+      (if (and (andmap trusted-field? predicates)
+               ;; Core declarations may omit field checks. Their row spines are
+               ;; owned by Session, but nested values remain caller-owned. Scan
+               ;; only this unchecked case; checked scalar declarations already
+               ;; established the invariant during source admission.
+               (or (pair? predicates)
+                   actor-scalar?
+                   (and source-snapshot
+                        (gerbil-ascent-source-snapshot-scalar?
+                         source-snapshot candidate index (.ref relation 'rows)))
+                   (andmap (lambda (row) (andmap relational-scalar? row))
+                           (.ref relation 'rows))))
+        #t #f)))
+  (def (stable-clause? clause) => :boolean
+    (if (case (.ref clause 'ascent-clause-kind)
+          ((atom negation) (pure-terms? (.ref clause 'terms)))
+          ((aggregate) (and (pure-terms? (.ref clause 'terms))
+                            (not (.ref clause 'output-pattern))
+                            (relational-stable-procedure? (.ref clause 'aggregate))))
+          ((guard) (relational-stable-procedure? (.ref clause 'predicate)))
+          ((binding) (relational-stable-procedure? (.ref clause 'compute)))
+          (else #f))
+      #t #f))
   ;; Both lists have the exact declaration count; multi-list andmap's truncating
   ;; behavior cannot omit a declaration. Each occurrence retains admission.
-  (and (andmap (lambda (relation index)
-                 (and (scalar-source? relation index)
-                      (gerbil-ascent-canonical-hash-index-provider?
-                       (.ref relation 'index-provider))
-                      (if (eq? (.ref relation 'storage-kind) 'lattice)
-                        (relational-stable-procedure? (.ref relation 'join))
-                        (gerbil-ascent-canonical-set-storage-provider?
-                         (.ref relation 'storage-provider)))))
-               (.ref candidate 'relations) (iota (length (.ref candidate 'relations))))
-       (andmap (lambda (rule)
-                 (and (andmap (lambda (head) (pure-terms? (.ref head 'terms)))
-                              (.ref rule 'heads))
-                      (andmap stable-clause? (.ref rule 'body))))
-               (.ref candidate 'rules))))
+  (if (and (andmap (lambda (relation index)
+                     (and (scalar-source? relation index)
+                          (gerbil-ascent-canonical-hash-index-provider?
+                           (.ref relation 'index-provider))
+                          (if (eq? (.ref relation 'storage-kind) 'lattice)
+                            (relational-stable-procedure? (.ref relation 'join))
+                            (gerbil-ascent-canonical-set-storage-provider?
+                             (.ref relation 'storage-provider)))))
+                   (.ref candidate 'relations) (iota (length (.ref candidate 'relations))))
+           (andmap (lambda (rule)
+                     (and (andmap (lambda (head) (pure-terms? (.ref head 'terms)))
+                                  (.ref rule 'heads))
+                          (andmap stable-clause? (.ref rule 'body))))
+                   (.ref candidate 'rules)))
+    #t #f))
 
 ;; gerbil-ascent-update-selection
-;; : (forall (p r a s) (-> (Vector (SourceLog r)) p a (Maybe s) (Maybe Vector)))
-;;   : (-> SourceLogVector Program Analysis (Maybe SourceSnapshot) (Maybe AffectedRelations))
 ;;   | doc m%
 ;;       Compare source logs and close the affected set through native plans.
 ;;       Only built-in storage/index providers and registered closed procedures
@@ -108,7 +124,7 @@
 ;;       ;; => a fresh affected-relation bitmap, or #f for an opaque provider
 ;;       ```
 ;;     %
-(def (gerbil-ascent-update-selection previous candidate analysis (source-cut #f))
+(def (gerbil-ascent-update-selection (previous : :vector) candidate (analysis : :vector) (source-cut #f))
   (let* ((relations (.ref candidate 'relations))
          (count (length relations))
          (affected (make-vector count #f)))
@@ -154,9 +170,7 @@
                   (collect (car pending)) (prefix (cdr pending))))
               (for-each (lambda (item) (when (keep? item) (collect item))) rest)))))))))
 
-;; : (forall (a) (-> (Vector [a]) Vector (Vector [a])))
 ;; gerbil-ascent-select-rule-plans
-;;   : (-> RulePlansByStratum AffectedRelations RulePlansByStratum)
 ;;   | doc m%
 ;;       Project affected outputs in order without allocating variable frames.
 ;;       Full survivors retain identity; partial heads share lowered body slots.
@@ -168,7 +182,7 @@
 ;;       ;; => '#()
 ;;       ```
 ;;     %
-(def (gerbil-ascent-select-rule-plans full-active-by-stratum affected)
+(def (gerbil-ascent-select-rule-plans (full-active-by-stratum : :vector) (affected : :vector))
   (vector-map
    (lambda (rules)
      (filter-map
@@ -197,8 +211,6 @@
    full-active-by-stratum))
 
 ;; gerbil-ascent-update-active-plans
-;; : (forall (a) (-> (Vector [a]) Vector (Vector [a])))
-;; : (-> ActiveStrata AffectedRelations ActiveStrata)
 ;; | doc m%
 ;;     A selected rule preserves its immutable plan when every head survives;
 ;;     partial-head rules receive a new plan and a fresh engine-owned frame.
@@ -210,7 +222,7 @@
 ;;     ;; => '#()
 ;;     ```
 ;;   %
-(def (gerbil-ascent-update-active-plans full-active-by-stratum affected)
+(def (gerbil-ascent-update-active-plans (full-active-by-stratum : :vector) (affected : :vector))
   (vector-map
    (lambda (rules)
      (map (lambda (rule)

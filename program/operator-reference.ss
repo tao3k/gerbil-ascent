@@ -12,20 +12,20 @@
 ;;; the finite operator graph. It shares descriptors with compilation but
 ;;; never calls the rule planner, index provider, or semi-naive evaluator.
 ;;; Exceeding a bound raises; it never returns a partial set as closure.
-;; : (-> RelationalOp ?PositiveInteger (List (List Scalar)))
 (def (relational-op-reference root (row-limit +inf.0))
   (def checked-rows (operator-analysis-checked-rows (analyze-operator-graph root)))
   (unless (gerbil-ascent-fact-limit? row-limit)
     (error "reference row limit must be positive" row-limit))
-  (def (normalize rows)
+  (def (normalize (rows : :list))
     (let (unique (delete-duplicates/hash rows))
       (when (> (length unique) row-limit)
         (error "operator reference row limit exceeded" row-limit))
       unique))
-  (def (same-set? left right)
-    (and (= (length left) (length right))
-         (andmap (lambda (row) (member row right)) left)))
-  (def (evaluate node environment)
+  (def (same-set? (left : :list) (right : :list)) => :boolean
+    (if (and (= (length left) (length right))
+             (andmap (lambda (row) (member row right)) left))
+      #t #f))
+  (def (evaluate (node :~ relational-op?) (environment : :list))
     (let ((kind (relational-op-kind node))
           (inputs (relational-op-inputs node))
           (data (relational-op-data node)))

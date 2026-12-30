@@ -25,8 +25,7 @@
     (for-each single-column-value input)
     body ...))
 
-;; : (-> [EmptyTuple] [Natural])
-(def (gerbil-ascent-count tuples)
+(def (gerbil-ascent-count (tuples : :list))
   (for-each
    (lambda (tuple)
      (unless (null? tuple)
@@ -34,23 +33,19 @@
    tuples)
   (list (length tuples)))
 
-;; : (-> [NumericTuple] [Number])
-(def (gerbil-ascent-sum tuples)
+(def (gerbil-ascent-sum (tuples : :list))
   (with-single-column tuples input
     (list (foldl (lambda (tuple sum) (+ (car tuple) sum)) 0 input))))
 
-;; : (-> [RealTuple] [Real])
-(def (gerbil-ascent-min tuples)
+(def (gerbil-ascent-min (tuples : :list))
   (let (values (map single-column-value tuples))
     (if (null? values) [] (list (apply min values)))))
 
-;; : (-> [RealTuple] [Real])
-(def (gerbil-ascent-max tuples)
+(def (gerbil-ascent-max (tuples : :list))
   (let (values (map single-column-value tuples))
     (if (null? values) [] (list (apply max values)))))
 
-;; : (-> [NumericTuple] [InexactNumber])
-(def (gerbil-ascent-mean tuples)
+(def (gerbil-ascent-mean (tuples : :list))
   (with-single-column tuples input
     (if (null? input)
       []

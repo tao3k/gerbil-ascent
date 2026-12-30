@@ -8,13 +8,11 @@
 
 (export gerbil-ascent-project-request)
 
-;; : (-> RequestIdentity Boolean)
-(def (nonempty-string? value)
-  (and (string? value) (> (string-length value) 0)))
+(def (nonempty-string? value) => :boolean
+  (if (and (string? value) (> (string-length value) 0)) #t #f))
 
-;; : (-> RequestBound Boolean)
-(def (positive-exact-integer? value)
-  (and (exact-integer? value) (> value 0)))
+(def (positive-exact-integer? value) => :boolean
+  (if (and (exact-integer? value) (> value 0)) #t #f))
 
 ;; : (-> RequestDeclaration InertEvaluationRequest)
 (def (gerbil-ascent-project-request declaration)

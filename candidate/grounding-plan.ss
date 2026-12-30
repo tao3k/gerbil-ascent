@@ -26,7 +26,7 @@
 ;;     ;; => ((?x . 2))
 ;;     ```
 ;;   %
-(def (prepare-grounding-atom atom)
+(def (prepare-grounding-atom (atom : :list))
   (foldr
    (lambda (term next)
      (cond
@@ -56,7 +56,7 @@
 ;;     ;; => private head renderer and ordered clause evaluators
 ;;     ```
 ;;   %
-(def (prepare-grounding-rule rule)
+(def (prepare-grounding-rule (rule : :vector))
   (with (#(head body label) rule)
     (make-grounding-rule (car head) (prepare-grounding-head head)
       (map (lambda (clause)
@@ -79,7 +79,7 @@
 ;;     ;; => '(#f 7)
 ;;     ```
 ;;   %
-(def (prepare-grounding-head head)
+(def (prepare-grounding-head (head : :list)) => :procedure
     (let (getters (map (lambda (term)
                         (if (candidate-variable? term)
                           (lambda (bindings) (cdr (assq term bindings)))
@@ -101,7 +101,7 @@
 ;;     ;; => '((?y . #f) (?x . #f))
 ;;     ```
 ;;   %
-(def (prepare-grounding-fixed clause)
+(def (prepare-grounding-fixed (clause : :list))
   (match clause
     (['where ['even? name]]
      (lambda (bindings)

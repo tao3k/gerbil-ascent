@@ -5,7 +5,7 @@
         :gerbil-ascent/program/api
         (only-in :clan/poo/object .ref))
 (export main)
-(def (solve source rows)
+(def (solve (source : :string) (rows : :list))
   (let-values (((program descriptors exports) (ascent-load-dsl-sources (list source))))
     (let* ((session (gerbil-ascent-open-session program))
            (initial (gerbil-ascent-session-run-timeout session 10000000000))

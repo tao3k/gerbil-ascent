@@ -8,15 +8,15 @@
 (import "declaration-contract.ss"
         (only-in :std/list/list delete-duplicates/hash)
         (only-in :clan/poo/object .o .cc .ref .ref/cached object-revision)
-        (only-in :clan/poo/mop define-type element? validate Type. Any)
+        (only-in :clan/poo/type define-type element? validate Type. Any)
         (only-in :clan/poo/type Record)
-        (only-in :clan/poo/object-contract ObjectContract.)
-        (only-in :tao3k/yuanxu/object-types/contracts
+        (only-in :clan/poo/types/object-contract ObjectContract.)
+        (only-in :tao3k/yuanxu/types/contracts
                  YuanxuObjectContract.
                  yuanxu-predicate-contract)
-        (only-in :gerbil-ascent/table/provider
+        (only-in "../table/provider.ss"
                  GerbilAscentIndexProviderContract gerbil-ascent-canonical-hash-index-provider?)
-        (only-in :gerbil-ascent/table/storage
+        (only-in "../table/storage.ss"
                  GerbilAscentStorageProviderContract gerbil-ascent-canonical-set-storage-provider?))
 
 (export
@@ -30,6 +30,7 @@
   gerbil-ascent-make-rule-value
   gerbil-ascent-make-located-rule-value
   gerbil-ascent-check-owned-rule-value
+  gerbil-ascent-closed-rule-contracts-current?
   gerbil-ascent-make-aggregate-value
   gerbil-ascent-check-owned-aggregate-value
   gerbil-ascent-make-relation-value
@@ -37,6 +38,7 @@
   gerbil-ascent-make-program-value
   gerbil-ascent-check-source-handles
   gerbil-ascent-projection-tree-current?
+  gerbil-ascent-canonical-actor-inputs?
   gerbil-ascent-check-projection-program
   gerbil-ascent-relation-with-rows
   gerbil-ascent-relation-with-role
@@ -60,7 +62,7 @@
 
 ;; Only the constructors below issue a shape entry. It contains no candidate
 ;; reference or validation result; weak keys do not retain declarations.
-(def (remember-value-shape! kind value)
+(def (remember-value-shape! (kind : :symbol) value)
   (when (= (object-revision value) 0)
     (hash-put! declared-value-shapes value (cons kind 0)))
   value)
@@ -454,6 +456,27 @@
 
 ;; END GENERATED OWNED DECLARATION VALUES
 
+;; BEGIN GENERATED DSL-RULE-PROTOCOL
+;; A closed rule still passes the complete Program root. Reuse the same
+;; protocol guards as the canonical clause views before borrowing the
+;; private construction extent.
+(def gerbil-ascent-closed-rule-contracts-current?
+  (let* ((contracts (list GerbilAscentTermContract GerbilAscentAtomContract
+                          GerbilAscentGuardContract GerbilAscentGeneratorContract
+                          GerbilAscentBindingContract GerbilAscentNegationContract
+                          GerbilAscentAggregateContract GerbilAscentRuleContract))
+         (prototypes (map (cut .ref <> 'proto) contracts))
+         (revisions (map object-revision prototypes)))
+    (lambda ()
+      (and (andmap (lambda (contract prototype revision)
+                     (and (= (object-revision prototype) revision)
+                          (eq? (.ref/cached contract 'proto) prototype)))
+                   contracts prototypes revisions)
+           (term-value-current?) (rule-value-current?)
+           (aggregate-predecessors-current?) (aggregate-value-current?)))))
+
+;; END GENERATED DSL-RULE-PROTOCOL
+
 ;;; A fragment publishes an export resolver rather than a mutable mapping.
 ;;; The constructor copies and checks labels before closing over them.
 (def +fragment-exports+
@@ -489,9 +512,7 @@
 ;;; POO slots memoize their first value. Advance the declaration cursor only
 ;;; as far as each request needs, retaining the original first-force order.
 ;;; This index belongs to one construction; later calls inspect fresh objects.
-;; : (forall (a) (-> [a] (-> Symbol Boolean)))
-;; : (-> RelationDeclarations DeclaredNamePredicate)
-(def (declared-name-membership relations)
+(def (declared-name-membership (relations : :list)) => :procedure
   (let ((remaining relations) (names (make-hash-table-eq)))
     (lambda (name)
       (or (hash-get names name)
@@ -503,8 +524,6 @@
                    (or (eq? found name) (scan)))))))))
 
 ;; gerbil-ascent-check-source-handles
-;; : (forall (r) (-> [r] [Symbol] [Symbol]))
-;; : (-> RelationDeclarations SourceHandles DetachedSourceHandles)
 ;; | doc m%
 ;;     Validate and detach a finite ordered list of unique declared names.
 ;;     Relation names are read lazily in first-request order; caller getters
@@ -517,21 +536,22 @@
 ;;     ;; => '()
 ;;     ```
 ;;   %
-(def (gerbil-ascent-check-source-handles relations source-handle-values)
+(def (gerbil-ascent-check-source-handles (relations : :list) source-handle-values)
   (unless (list? source-handle-values)
     (error "invalid ASCENT source handles" source-handle-values))
-  (def seen (make-hash-table-eq))
-  (def declared? (declared-name-membership relations))
-  (let loop ((remaining source-handle-values) (copied []))
-    (if (null? remaining)
-      (reverse copied)
-      (let (name (car remaining))
-        (unless (and (symbol? name)
-                     (not (hash-get seen name))
-                     (declared? name))
-          (error "invalid or duplicate ASCENT source handle" name))
-        (hash-put! seen name #t)
-        (loop (cdr remaining) (cons name copied))))))
+  (using (source-handle-values :- :list)
+    (def seen (make-hash-table-eq))
+    (def declared? (declared-name-membership relations))
+    (let loop ((remaining source-handle-values) (copied []))
+      (if (null? remaining)
+        (reverse copied)
+        (let (name (car remaining))
+          (unless (and (symbol? name)
+                       (not (hash-get seen name))
+                       (declared? name))
+            (error "invalid or duplicate ASCENT source handle" name))
+          (hash-put! seen name #t)
+          (loop (cdr remaining) (cons name copied)))))))
 
 ;;; Private projection objects may be reused; successful checks never are.
 ;;; Foreign trees, callback-bearing protocols and edited factories keep the
@@ -547,23 +567,49 @@
         max-input-facts: input-limit
         max-derived-facts: derived-limit max-output-facts: output-limit)))
 
-(def (gerbil-ascent-projection-tree-current? program)
-  (and (declared-value-shape? 'program program)
-       (projection-program-current?) (relation-protocol-current?) (relation-metadata-current?)
-       (rule-value-current?) (atom-value-check-current?) (term-value-current?)
-       (aggregate-value-current?) (aggregate-predecessors-current?)
-       (let ((relations (.ref program 'relations)) (rules (.ref program 'rules))
-             (handles (.ref program 'source-handles)))
-         (and (list? relations) (andmap owned-canonical-relation? relations)
-              (list? handles) (andmap symbol? handles)
-              (list? rules)
-              (andmap (lambda (rule)
-                (and (declared-value-shape? 'rule rule)
-                     (let ((heads (.ref rule 'heads)) (body (.ref rule 'body)))
-                       (and (pair? heads) (list? heads) (andmap owned-atom-fields? heads)
-                            (list? body)
-                            (andmap (lambda (clause)
-                              (or (owned-atom-fields? clause) (owned-aggregate-fields? clause))) body))))) rules)))))
+;;; The owned program's six fields are constants. Foreign prototypes and
+;;; edited declarations keep the ordinary receiver and getter order.
+(def (gerbil-ascent-canonical-program-value? program) => :boolean
+  (if (and (declared-value-shape? 'program program) (projection-program-current?))
+    #t #f))
+
+;; gerbil-ascent-canonical-actor-inputs?
+;; | doc m%
+;;     Check whether the Actor can read its private source cut directly.
+;;     Program fields and relation metadata must still have their original
+;;     ownership. An unknown or edited POO object retains its staged receiver.
+;;
+;;     # Examples
+;;
+;;     ```scheme
+;;     (gerbil-ascent-canonical-actor-inputs? program (.ref program 'relations))
+;;     ;; => #t for unchanged canonical Set declarations
+;;     ```
+;;   %
+(def (gerbil-ascent-canonical-actor-inputs? program relations) => :boolean
+  (if (and (gerbil-ascent-canonical-program-value? program)
+           (eq? relations (.ref program 'relations))
+           (andmap owned-canonical-relation? relations))
+    #t #f))
+
+(def (gerbil-ascent-projection-tree-current? program) => :boolean
+  (if (and (gerbil-ascent-canonical-program-value? program)
+           (relation-protocol-current?) (relation-metadata-current?)
+           (rule-value-current?) (atom-value-check-current?) (term-value-current?)
+           (aggregate-value-current?) (aggregate-predecessors-current?)
+           (let ((relations (.ref program 'relations)) (rules (.ref program 'rules))
+                 (handles (.ref program 'source-handles)))
+             (and (list? relations) (andmap owned-canonical-relation? relations)
+                  (list? handles) (andmap symbol? handles)
+                  (list? rules)
+                  (andmap (lambda (rule)
+                    (and (declared-value-shape? 'rule rule)
+                         (let ((heads (.ref rule 'heads)) (body (.ref rule 'body)))
+                           (and (pair? heads) (list? heads) (andmap owned-atom-fields? heads)
+                                (list? body)
+                                (andmap (lambda (clause)
+                                  (or (owned-atom-fields? clause) (owned-aggregate-fields? clause))) body))))) rules))))
+    #t #f))
 
 (def (gerbil-ascent-check-projection-program program)
   (validate GerbilAscentProgramContract program))

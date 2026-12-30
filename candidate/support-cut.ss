@@ -19,8 +19,8 @@
 ;;     ;; => tentative-alive contains exactly the remaining founded nodes
 ;;     ```
 ;;   %
-(def (grounded-support-withdraw! edges seeds affected alive removed probe!)
-  (let ((dependents (make-hash-table-eqv)) (pending seeds))
+(def (grounded-support-withdraw! (edges : :list) (seeds : :list) (affected :~ hash-table?) (alive :~ hash-table?) (removed :~ hash-table?) (probe! : :procedure))
+  (let ((dependents (hash-new alive)) (pending seeds))
     (for-each (lambda (edge)
                 (probe!)
                 (with ([head kind _ inputs] edge)

@@ -23,7 +23,7 @@
 ;;     ;; => rules for head 2 are reachable from both premise IDs
 ;;     ```
 ;;   %
-(def (index-support-rule! dependents head inputs charge!)
+(def (index-support-rule! (dependents :~ hash-table?) head (inputs : :list) (charge! : :procedure))
   (let (rule (make-support-rule head inputs))
     (for-each (lambda (id)
                 (charge!)

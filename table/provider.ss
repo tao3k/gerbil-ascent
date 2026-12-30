@@ -5,8 +5,9 @@
 ;;; One receiver axis: a relation index Provider owns physical build and
 ;;; lookup. Rules remain independent of the provider's private index value.
 (import (only-in :clan/poo/object .o .ref seal-object!)
-        (only-in :clan/poo/mop .defgeneric define-type validate)
-        (only-in :tao3k/yuanxu/object-types/contracts
+        (only-in :clan/poo/mop .defgeneric)
+        (only-in :clan/poo/type define-type validate)
+        (only-in :tao3k/yuanxu/types/contracts
                  YuanxuObjectContract.
                  yuanxu-predicate-contract)
         (only-in "funs.ss" gerbil-ascent-index-build
@@ -41,9 +42,9 @@
 ;;; Physical engine dispatch gives custom receivers fresh column/key list
 ;;; headers and row spines. Field values preserve identity and remain shared.
 ;;; Validated custom lookup packets are detached before rule callbacks run.
-;; : (forall (a) (-> a Boolean))
-(def (index-columns? columns)
-  (and (list? columns) (andmap (lambda (n) (and (exact-integer? n) (>= n 0))) columns)))
+(def (index-columns? columns) => :boolean
+  (if (and (list? columns) (andmap (lambda (n) (and (exact-integer? n) (>= n 0))) columns))
+    #t #f))
 ;;; Boundary: Providers receive the current admitted immutable row snapshot.
 ;;; Invariant: A provider never gains authority to insert or omit logical source facts.
 (.defgeneric (gerbil-ascent-index-provider-build provider (rows :~ list?) (columns :~ index-columns?))
@@ -107,8 +108,8 @@
 ;;     ;; => #t
 ;;     ```
 ;;   %
-(def (gerbil-ascent-curried-index-provider? value)
-  (eq? value +curried-index-provider+))
+(def (gerbil-ascent-curried-index-provider? value) => :boolean
+  (if (eq? value +curried-index-provider+) #t #f))
 
 ;;; The exported default can be rebound. Native representation admission uses
 ;;; the private, module-initialized receiver, never a caller's new default.
@@ -125,6 +126,7 @@
 ;;       ;; => #t for the original exported default
 ;;       ```
 ;;     %
-(def (gerbil-ascent-canonical-hash-index-provider? value)
-  (or (eq? value +canonical-hash-index-provider+)
-      (eq? value +curried-index-provider+)))
+(def (gerbil-ascent-canonical-hash-index-provider? value) => :boolean
+  (if (or (eq? value +canonical-hash-index-provider+)
+          (eq? value +curried-index-provider+))
+    #t #f))

@@ -6,7 +6,8 @@
 
 (export gerbil-ascent-index-build gerbil-ascent-index-extend! gerbil-ascent-index-order!
         gerbil-ascent-index-key gerbil-ascent-index-row-snapshot
-        gerbil-ascent-index-row-snapshot/arity gerbil-ascent-index-batch!)
+        gerbil-ascent-index-row-snapshot/arity gerbil-ascent-index-row-vector/arity
+        gerbil-ascent-index-batch!)
 
 ;;; Native update invokes the callback synchronously. Bind each row in the
 ;;; caller's key expression, while one private slot/callback belongs to the
@@ -37,20 +38,18 @@
 
 ;;; Copy admitted outer/row spines while preserving field value identity.
 ;;; Build/extend callers already own admitted rows; lookup uses the arity protocol.
-;; : (forall (v) (-> [[v]] [[v]]))
-;; : (-> Rows DetachedRowSpines)
-(def (gerbil-ascent-index-row-snapshot rows)
-  (map (lambda (row) (map values row)) rows))
+(def (gerbil-ascent-index-row-snapshot (rows : :list))
+  (map list-copy rows))
 
 ;;; Admit and detach the whole provider packet before membership or callbacks.
 ;;; The width bounds traversal even for cyclic/improper rows. Each copied
 ;;; suffix is admitted before its prefix is constructed; failed packets escape
 ;;; no row spines. Field values remain borrowed, including mutable values.
-;; : (-> ProperRowPacket Nat DetachedRowSpines)
-(def (gerbil-ascent-index-row-snapshot/arity rows width)
-  (def (wrong-arity)
-    (error "ASCENT index provider returned wrong row arity" width))
-  (def (copy row left)
+(def (gerbil-ascent-index-row-snapshot/arity (rows : :list) (width : :fixnum)
+                                            (wrong-arity
+                                             (lambda ()
+                                               (error "ASCENT index provider returned wrong row arity" width))))
+  (def (copy row (left : :fixnum))
     (if (zero? left)
       (if (null? row) [] (wrong-arity))
       (match row
@@ -58,8 +57,22 @@
         (else (wrong-arity)))))
   (map (cut copy <> width) rows))
 
-;; : (-> (List Row) (List ColumnIndex) Index)
-(def (gerbil-ascent-index-build rows columns)
+;;; Only the compiled provider consumer takes this detached vector. Copy
+;;; field references in order, including mutable field values. No provider
+;;; pair survives into the packed representation.
+(def (gerbil-ascent-index-row-vector/arity row (width : :fixnum))
+  (def fields (make-vector width))
+  (def (wrong-arity)
+    (error "ASCENT index provider returned wrong row arity" width))
+  (let loop ((rest row) (column 0))
+    (cond
+     ((fx= column width) (if (null? rest) fields (wrong-arity)))
+     ((pair? rest)
+      (vector-set! fields column (car rest))
+      (loop (cdr rest) (fx+ column 1)))
+     (else (wrong-arity)))))
+
+(def (gerbil-ascent-index-build (rows : :list) (columns : :list))
   (let (index (make-hash-table))
     (gerbil-ascent-index-extend! index rows columns)
     (gerbil-ascent-index-order! index)))
@@ -79,7 +92,7 @@
 ;;     ;; => the same index with each owned bucket in source order
 ;;     ```
 ;;   %
-(def (gerbil-ascent-index-order! index)
+(def (gerbil-ascent-index-order! (index :~ hash-table?))
   (hash-for-each
    (lambda (key rows)
      (when (pair? (cdr rows))
@@ -101,7 +114,7 @@
 ;;     ;; => (0 0 2)
 ;;     ```
 ;;   %
-(def (forward-column-steps columns)
+(def (forward-column-steps (columns : :list))
   (let step ((remaining columns) (position 0))
     (match remaining
       ([] [])
@@ -113,12 +126,13 @@
 ;;; Single-key consumers validate without retaining a distance layout. The
 ;;; empty tuple is ordered; nonnegative integral inexact positions normalize
 ;;; at field selection, retaining the existing public ordered-key convention.
-;; : (-> Columns Boolean)
-(def (nondecreasing-columns? columns)
-  (let ordered ((remaining columns) (position 0))
-    (match remaining
-      ([] #t)
-      ([column . rest] (and (>= column position) (ordered rest column))))))
+(def (nondecreasing-columns? columns) => :boolean
+  (using (columns :- :list)
+    (if (let ordered ((remaining columns) (position 0))
+          (match remaining
+            ([] #t)
+            ([column . rest] (and (>= column position) (ordered rest column)))))
+      #t #f)))
 
 ;;; Both consumers share field publication; parameter identifiers are hygienic.
 ;;; Distance and the row are observed only for a selected field, once per step.
@@ -129,12 +143,10 @@
     ([column . rest]
      (let (selected (list-tail row distance))
        (cons (car selected) next)))))
-;; : (-> Row [Nat] Key)
-(def (stepped-key row steps)
+(def (stepped-key (row : :list) (steps : :list))
   (forward-key-step row steps (distance rest selected) distance
     (stepped-key selected rest)))
-;; : (-> Row Columns Nat Key)
-(def (column-key row columns position)
+(def (column-key (row : :list) (columns : :list) (position : :real))
   (forward-key-step row columns (column rest selected)
     (inexact->exact (- column position)) (column-key selected rest column)))
 
@@ -153,13 +165,12 @@
 ;;     ;; => (#f #f 3)
 ;;     ```
 ;;   %
-(def (gerbil-ascent-index-key row columns)
+(def (gerbil-ascent-index-key (row : :list) (columns : :list))
   (if (nondecreasing-columns? columns)
     (column-key row columns 0)
     (map (lambda (column) (list-ref row column)) columns)))
 
-;; : (-> Index (List Row) (List ColumnIndex) Index)
-(def (gerbil-ascent-index-extend! index new-rows columns)
+(def (gerbil-ascent-index-extend! (index :~ hash-table?) (new-rows : :list) (columns : :list))
   ;; Select the complete batch loop once. Distances retain no row state.
   ;; The synchronous native update and its private row slot preserve published
   ;; bucket spines; unordered projection still observes each current column.

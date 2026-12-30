@@ -5,8 +5,6 @@
 ;;; Callers own snapshot headers and keep all admitted row/list spines read-only.
 (export gerbil-ascent-source-log-rows gerbil-ascent-source-log-equal?)
 ;; gerbil-ascent-source-log-rows
-;; : (forall (a) (-> [a] [a] [a]))
-;;   : (-> SourceBase ReversedAdditions OrderedSourceRows)
 ;;   | doc m%
 ;;       Reuse the immutable base when no additions exist. Otherwise build new
 ;;       list headers in original source order, preserving each row's identity.
@@ -18,12 +16,10 @@
 ;;       ;; => '((1) (2) (3))
 ;;       ```
 ;;     %
-(def (gerbil-ascent-source-log-rows base additions)
+(def (gerbil-ascent-source-log-rows (base : :list) (additions : :list))
   (if (null? additions) base (append base (reverse additions))))
 
 ;; gerbil-ascent-source-log-equal?
-;; : (forall (a) (-> [a] [a] [a] Boolean))
-;;   : (-> SourceBase ReversedAdditions OrderedSourceRows Boolean)
 ;;   | doc m%
 ;;       Compare ordered source values without copying base headers. Preserve
 ;;       duplicate multiplicity and compare additions only after the base matches.
@@ -36,13 +32,16 @@
 ;;       ;; => #t
 ;;       ```
 ;;     %
-(def (gerbil-ascent-source-log-equal? base additions rows)
-  (if (null? additions) (equal? base rows)
-    ;; A rejected prefix already determines inequality. Stop walking its
-    ;; remaining source headers; only an exact base can reach the additions.
-    ;; Owned proper spines are the same admission premise as before.
-    (let (remaining rows)
-      (and (andmap (lambda (row)
-                     (and (pair? remaining) (equal? row (car remaining))
-                          (begin (set! remaining (cdr remaining)) #t))) base)
-           (equal? (reverse additions) remaining)))))
+(def (gerbil-ascent-source-log-equal? base additions rows) => :boolean
+  (using ((base :- :list) (additions :- :list) (rows :- :list))
+    (if (null? additions)
+      (if (equal? base rows) #t #f)
+      ;; A rejected prefix already determines inequality. Stop walking its
+      ;; remaining source headers; only an exact base can reach the additions.
+      ;; Owned proper spines are the same admission premise as before.
+      (let (remaining rows)
+        (if (and (andmap (lambda (row)
+                           (and (pair? remaining) (equal? row (car remaining))
+                                (begin (set! remaining (cdr remaining)) #t))) base)
+                 (equal? (reverse additions) remaining))
+          #t #f)))))

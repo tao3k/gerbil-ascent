@@ -12,14 +12,14 @@
         (only-in :gerbil-ascent/table/eqrel gerbil-ascent-eqrel-state gerbil-ascent-eqrel-replay-insert!)
         (only-in :gerbil-ascent/table/trrel-uf gerbil-ascent-trrel-uf-state gerbil-ascent-trrel-uf-replay-insert!)
         (only-in :gerbil-ascent/table/provider gerbil-ascent-canonical-hash-index-provider?))
-(export gerbil-ascent-view-journal-event gerbil-ascent-view-export-cut
+(export view-routing-state view-event gerbil-ascent-view-journal-event gerbil-ascent-view-export-cut
         gerbil-ascent-view-relation? gerbil-ascent-stage-view!
         gerbil-ascent-commit-view! gerbil-ascent-empty-view gerbil-ascent-add-frontier
         gerbil-ascent-frontier-count
         make-view-routing-state gerbil-ascent-initialize-view-cuts! gerbil-ascent-route-view-sources!)
 ;; Checked eqrel injections retain only a private quota witness until publication.
 ;; Their concrete delta comes from the owner's component cut, not a tuple cache.
-(defstruct staged-frontier-count (count))
+(defstruct staged-frontier-count (count) final: #t)
 (def (gerbil-ascent-frontier-count frontier)
   (if (staged-frontier-count? frontier) (staged-frontier-count-count frontier)
       (gerbil-ascent-row-count frontier)))
@@ -27,15 +27,14 @@
 
 ;; Evaluation-local buffers are shared only with their engine. Frozen cuts and
 ;; their source generation retain no mutable routing state after publication.
-(defstruct view-routing-state (storage all delta versions names generation journals routing))
-(def (initial-delta view name generation revision)
+(defstruct view-routing-state (storage all delta versions names generation journals routing) final: #t)
+(def (initial-delta (view :~ relation-view?) (name : :symbol) generation (revision : :fixnum))
   (gerbil-ascent-view-with-export
     (gerbil-ascent-view-bind view name generation revision 'delta)
     (lambda () (reverse (gerbil-ascent-view-rows view)))))
-;; : (-> ViewRoutingState Natural FrozenView Natural Void)
 ;;; Both source publication paths bind one journal-backed cut to the same
 ;;; generation/revision. The delta shares its exporter, never live routing state.
-(def (publish-source-cut! state index view revision)
+(def (publish-source-cut! (state :- view-routing-state) (index : :fixnum) (view :~ relation-view?) (revision : :fixnum))
   (let* ((name (vector-ref (view-routing-state-names state) index))
          (generation (view-routing-state-generation state))
          (frozen (gerbil-ascent-view-export-cut view
@@ -46,7 +45,7 @@
     (vector-set! (view-routing-state-all state) index total)
     (vector-set! (view-routing-state-delta state) index
       (initial-delta frozen name generation revision))))
-(def (gerbil-ascent-initialize-view-cuts! relations eligible? state)
+(def (gerbil-ascent-initialize-view-cuts! (relations : :list) (eligible? : :procedure) (state :- view-routing-state))
   (let ((all (view-routing-state-all state))
         (journals (view-routing-state-journals state)))
     ;; The admitted schema and declaration list have matching dense positions.
@@ -59,7 +58,7 @@
           (if (relation-view? (vector-ref all index)) (vector-ref all index) gerbil-ascent-empty-view) 0)))
       relations
       (iota (vector-length all)))))
-(def (gerbil-ascent-route-view-sources! rule-plans eligible? state)
+(def (gerbil-ascent-route-view-sources! (rule-plans : :list) (eligible? : :procedure) (state :- view-routing-state))
   (let ((all (view-routing-state-all state)) (routing (view-routing-state-routing state))
         (storage (view-routing-state-storage state)) (versions (view-routing-state-versions state)))
     ;; Fixed literal keys need one filter; bound variables can request many
@@ -80,10 +79,10 @@
           (gerbil-ascent-storage-freeze-view (vector-ref storage index) #t)
           (vector-ref versions index))))
       (iota (vector-length all)))))
-;; : (-> StorageProvider IndexProvider Boolean)
-(def (gerbil-ascent-view-relation? storage index)
-  (and (gerbil-ascent-canonical-view-storage-provider? storage)
-       (gerbil-ascent-canonical-hash-index-provider? index)))
+(def (gerbil-ascent-view-relation? storage index) => :boolean
+  (if (and (gerbil-ascent-canonical-view-storage-provider? storage)
+           (gerbil-ascent-canonical-hash-index-provider? index))
+    #t #f))
 ;; : (-> StagedFrontier StagedFrontier StagedFrontier)
 (def (gerbil-ascent-add-frontier old frontier)
   (cond ((= (gerbil-ascent-frontier-count frontier) 0) old)
@@ -91,15 +90,15 @@
         ((or (staged-frontier-count? old) (staged-frontier-count? frontier))
          (make-staged-frontier-count (+ (gerbil-ascent-frontier-count old) (gerbil-ascent-frontier-count frontier))))
         (else (gerbil-ascent-view-union old frontier))))
-;; : (-> StorageOwner Row Natural (Maybe RowCheck) StagedFrontier)
-(def (gerbil-ascent-stage-view! state row budget check)
+(def (gerbil-ascent-stage-view! state (row : :list) (budget : :real) check)
   (let (frontier (gerbil-ascent-storage-view-extension! state row budget))
     (when check (gerbil-ascent-for-each-row check frontier))
     (if (gerbil-ascent-storage-eqrel-state? state)
       (make-staged-frontier-count (gerbil-ascent-row-count frontier)) frontier)))
-;; : (-> Natural StorageOwner StagedFrontier RowBuffers RowBuffers SizeBuffers SizeBuffers Versions Versions Symbol SourceGeneration Void)
-(def (gerbil-ascent-commit-view! index state frontier all delta all-size delta-size
-                                    all-version delta-version name generation events (indexed? #f))
+(def (gerbil-ascent-commit-view! (index : :fixnum) state frontier (all : :vector) (delta : :vector)
+                                 (all-size : :vector) (delta-size : :vector)
+                                 (all-version : :vector) (delta-version : :vector)
+                                 (name : :symbol) generation (events : :list) (indexed? #f))
   (call-with-values
     (lambda () (gerbil-ascent-storage-publish-view! state frontier (gerbil-ascent-frontier-count frontier) indexed?))
     (lambda (carrier change-carrier)
@@ -118,21 +117,21 @@
         (vector-set! all-version index revision)
         (vector-set! delta-version index (+ 1 (vector-ref delta-version index)))))))
 
-(defstruct view-event (kind rows eqrel?))
+(defstruct view-event (kind rows eqrel?) final: #t)
 ;; Injection spines are detached; source recovery uses its separate source log.
-(def (gerbil-ascent-view-journal-event kind rows (eqrel? #f))
+(def (gerbil-ascent-view-journal-event (kind : :symbol) (rows : :list) (eqrel? #f)) => view-event
   (make-view-event kind (map (lambda (row) (map values row)) rows) eqrel?))
-(def (gerbil-ascent-view-export-cut view events (eqrel? #f))
+(def (gerbil-ascent-view-export-cut (view :~ relation-view?) (events : :list) (eqrel? #f))
   (gerbil-ascent-view-with-export view
     (lambda () (export-events events (relation-view-count view) 0 #f
                  (or eqrel? (and (pair? events) (view-event-eqrel? (car events))))))))
 ;; Source frontiers stream directly into output. Only derived rounds need their
 ;; legacy batch reversal. Delta cuts replay old injections without expanding
 ;; their pairs, then export precisely the contiguous admitted suffix.
-(def (export-events events budget skip (delta? #f) (eqrel? #f))
+(def (export-events (events : :list) (budget : :real) (skip : :fixnum) (delta? #f) (eqrel? #f))
   (or (and (not eqrel?) (gerbil-ascent-small-journal-export events view-event-kind view-event-rows budget skip delta?))
       (replay-events events budget skip delta? eqrel?)))
-(def (replay-events events budget skip delta? eqrel?)
+(def (replay-events (events : :list) (budget : :real) (skip : :fixnum) delta? eqrel?)
       (let ((state (if eqrel? (gerbil-ascent-eqrel-state) (gerbil-ascent-trrel-uf-state))) (output []) (admitted 0) (previous #f))
         (def insert! (if eqrel? gerbil-ascent-eqrel-replay-insert! gerbil-ascent-trrel-uf-replay-insert!))
         (def injections (and (not eqrel?) (make-hash-table)))

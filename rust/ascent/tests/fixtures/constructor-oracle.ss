@@ -5,7 +5,7 @@
 (include "evidence-source.ss")
 (include "constructor-lattice.ss")
 (include "constructor-graph-values.ss")
-(def (rows evidence query)
+(def (rows evidence (query : :symbol))
   (let* ((session (gerbil-ascent-open-session (rule-module-program evidence)))
          (result (gerbil-ascent-session-run-timeout session 1000000000)))
     (unless (.ref result 'finished) (error "Scheme constructor oracle timed out"))

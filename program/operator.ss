@@ -6,8 +6,9 @@
 ;;; Descriptor construction, graph admission and set interpretation have
 ;;; separate owners; only this invocation emits private relation handles.
 (import (only-in :clan/poo/object .o .ref)
-        (only-in :clan/poo/mop .defgeneric define-type validate)
-        (only-in :tao3k/yuanxu/object-types/contracts YuanxuObjectContract. yuanxu-predicate-contract)
+        (only-in :clan/poo/mop .defgeneric)
+        (only-in :clan/poo/type define-type validate)
+        (only-in :tao3k/yuanxu/types/contracts YuanxuObjectContract. yuanxu-predicate-contract)
         "operator-descriptor.ss" "operator-measurement.ss" "operator-reference.ss"
         (only-in "operator-lowering.ss" lower-operator-graph)
         (only-in "types.ss" gerbil-ascent-fact-limit?)
@@ -54,9 +55,9 @@
 ;;; Procedure identity proves that no supplied constructor observes children
 ;;; before root admission. Derived receivers with any custom stage keep the
 ;;; ordinary immediate contracts and their callback/error order.
-;; : (forall (c d p r) (-> c d p p (-> (-> r) r) (-> (-> r) r)))
-;; : (-> RelationConstructor RuleConstructor RootConstructor RootConstructor RootReceiver RootReceiver)
-(def (publication-constructor make-relation make-rule terminal canonical receive)
+(def (publication-constructor (make-relation : :procedure) (make-rule : :procedure)
+                              (terminal : :procedure) (canonical : :procedure)
+                              (receive : :procedure)) => :procedure
   (if (and (eq? make-relation gerbil-ascent-relation)
            (eq? make-rule gerbil-ascent-rule) (eq? terminal canonical))
     receive

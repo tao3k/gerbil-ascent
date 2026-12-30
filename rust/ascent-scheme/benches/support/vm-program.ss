@@ -18,9 +18,9 @@
   (c-declare "struct ascent_vm_context { void (*entered)(void *); void *data; };")
   (define entered (c-lambda ((pointer void)) void
     "struct ascent_vm_context *ctx = ___arg1; ctx->entered(ctx->data);")))
-(def (shift rows base)
+(def (shift (rows : :list) (base : :fixnum))
   (map (lambda (row) (list (+ base (car row)) (+ base (cadr row)))) rows))
-(def (prepare k g w id owners)
+(def (prepare (k : :integer) (g : :integer) (w : :integer) (id : :integer) (owners : :integer))
   (set! vm-id (+ id 1))
   (set! vm-components k)
   (let ((one-edge (edges 1 w)) (one-truth (truth 1 w)))

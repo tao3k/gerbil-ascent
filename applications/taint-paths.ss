@@ -5,12 +5,13 @@
 ;;; No Java extraction, CodeQL integration, LLM labeling or vulnerability verdict.
 (import :gerbil-ascent/program/func)
 (export gerbil-ascent-taint-path-program)
-;; : (-> Edges Sources Sinks Sanitizers FactLimit FactLimit FactLimit Program)
 (def (gerbil-ascent-taint-path-program edges sources sinks sanitizers
         (input-budget 10000) (fact-budget 10000) (output-budget 20000))
   (let ((s (gerbil-ascent-variable 's)) (x (gerbil-ascent-variable 'x))
         (y (gerbil-ascent-variable 'y)))
-    (def (a name . terms) (gerbil-ascent-atom name terms))
+    (def (a name . terms)
+      (using ((name : :symbol))
+        (gerbil-ascent-atom name terms)))
     (def (clean point) (gerbil-ascent-negation 'taint_sanitizer (list point)))
     (gerbil-ascent-program
       (list (gerbil-ascent-relation 'taint_edge 2 edges)

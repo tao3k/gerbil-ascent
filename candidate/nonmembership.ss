@@ -6,31 +6,31 @@
 ;;; Closed-world nonmembership relative to one inspected finite positive
 ;;; program and one copied input snapshot. This says nothing about whether
 ;;; the caller supplied every real-world source fact.
-(import (only-in :gerbil-ascent/candidate/datum candidate-copy-pairs)
+(import (only-in "datum.ss" candidate-copy-pairs)
         (only-in :gerbil-ascent/core/rule-bindings gerbil-ascent-bind-row)
-        (only-in :gerbil-ascent/candidate/certificate-limits
+        (only-in "certificate-limits.ss"
                  +max-certificate-relations+ +max-certificate-rows+
                  +max-certificate-cells+ +max-certificate-row-arity+
                  bounded-list-length unique-rows?)
-        (only-in :gerbil-ascent/candidate/program-identity
+        (only-in "program-identity.ss"
                  candidate-positive-program-fingerprint)
-        (only-in :gerbil-ascent/candidate/types
+        (only-in "types.ss"
                  reasoning-snapshot-identity reasoning-snapshot-generation
                  reasoning-snapshot-digest reasoning-snapshot-relations
                  reasoning-snapshot-valid?
                  reasoning-candidate-facts
                  reasoning-candidate-rules reasoning-candidate-query)
-        (only-in :gerbil-ascent/candidate/program
+        (only-in "program.ss"
                  candidate-variable? scalar?)
-        (only-in :gerbil-ascent/candidate/funs
+        (only-in "funs.ss"
                  candidate-schema-of
                  candidate-fixed-clause)
-        (only-in :gerbil-ascent/candidate/provenance
+        (only-in "provenance.ss"
                  candidate-positive-closed-absence positive-proof-status
                  positive-proof-nodes proof-node-relation proof-node-row
                  positive-rule-body? positive-fixed-clause?))
 
-(export candidate-positive-nonmembership
+(export positive-nonmembership candidate-positive-nonmembership
         candidate-verify-positive-nonmembership
         positive-nonmembership? positive-nonmembership-status
         positive-nonmembership-snapshot-identity
@@ -43,48 +43,46 @@
 
 (defstruct positive-nonmembership
   (status snapshot-identity snapshot-generation snapshot-digest
-          candidate-digest program-fingerprint query work-budget closure))
+          candidate-digest program-fingerprint query work-budget closure) final: #t)
 
-;; : (forall (row) (-> (Closure row) Boolean))
-;; : (-> Datum Boolean)
-(def (certificate-size-valid? closure)
+(def (certificate-size-valid? closure) => :boolean
   (let ((relation-count
          (bounded-list-length closure +max-certificate-relations+))
         (rows 0)
         (cells 0))
-    (and relation-count
-         (andmap
-          (lambda (entry)
-            (and (equal? (bounded-list-length entry 3) 3)
-                 (let ((row-list (caddr entry)))
-                   (let (count
-                         (bounded-list-length
-                          row-list (- +max-certificate-rows+ rows)))
-                     (and count
-                          (begin (set! rows (+ rows count)) #t)
-                          (andmap
-                           (lambda (row)
-                             (let (width
-                                   (bounded-list-length
-                                    row
-                                    (min +max-certificate-row-arity+
-                                         (- +max-certificate-cells+ cells))))
-                               (and width
-                                    (begin (set! cells (+ cells width))
-                                           #t))))
-                           row-list))))))
-          closure))))
+    (if (and relation-count
+             (andmap
+              (lambda (entry)
+                (and (equal? (bounded-list-length entry 3) 3)
+                     (let ((row-list (caddr entry)))
+                       (let (count
+                             (bounded-list-length
+                              row-list (- +max-certificate-rows+ rows)))
+                         (and count
+                              (begin (set! rows (+ rows count)) #t)
+                              (andmap
+                               (lambda (row)
+                                 (let (width
+                                       (bounded-list-length
+                                        row
+                                        (min +max-certificate-row-arity+
+                                             (- +max-certificate-cells+ cells))))
+                                   (and width
+                                        (begin (set! cells (+ cells width))
+                                               #t))))
+                               row-list))))))
+              closure))
+      #t #f)))
 
-;; : (forall (a) (-> (List a) Boolean))
-;; : (-> Query Boolean)
-(def (ground-query? query)
-  (and (list? query) (pair? query)
-       (andmap
-        (lambda (term)
-          (and (scalar? term)
-               (not (candidate-variable? term))
-               (not (eq? term '?_))))
-        (cdr query))))
+(def (ground-query? query) => :boolean
+  (if (and (list? query) (pair? query)
+           (andmap
+            (lambda (term)
+              (and (scalar? term)
+                   (not (candidate-variable? term))
+                   (not (eq? term '?_))))
+            (cdr query)))
+    #t #f))
 
 ;;; Certificates use two-element list declarations; the shared candidate
 ;;; schema uses pairs for name-to-arity lookup.
@@ -113,7 +111,7 @@
   (unless (and (exact-integer? max-steps) (> max-steps 0))
     (error "invalid nonmembership work budget" max-steps))
   (let (query (vector-ref (reasoning-candidate-query spec) 0))
-    (def (result status closure)
+    (def (result (status : :symbol) (closure : :list)) => positive-nonmembership
       (make-positive-nonmembership
        status (reasoning-snapshot-identity snapshot)
        (reasoning-snapshot-generation snapshot)
@@ -162,8 +160,7 @@
 
 ;;; Lower only static term kinds, after certificate admission. Variable names
 ;;; remain candidate symbols; this plan makes no fresh-binding assumption.
-;; : (-> Terms BindingPatterns)
-(def (binding-patterns terms (wildcards? #t))
+(def (binding-patterns (terms : :list) (wildcards? #t))
   (map (lambda (term)
          (cons (cond ((and wildcards? (eq? term '?_)) 'wildcard)
                      ((candidate-variable? term) 'variable)
@@ -171,9 +168,7 @@
                term))
        terms))
 
-;; : (forall (v) (-> (Patterns v) (Bindings v) (Row v)))
-;; : (-> BindingPatterns Bindings Row)
-(def (head-row head bindings)
+(def (head-row (head : :list) (bindings : :list))
   (map (lambda (term)
          (if (eq? (car term) 'variable)
            (cdr (assq (cdr term) bindings))
@@ -202,7 +197,7 @@
 ;;     %
 (def (candidate-verify-positive-nonmembership/valid-snapshot
       snapshot spec candidate-digest native-status native-rows
-      certificate max-checks)
+      certificate max-checks) => :symbol
   (unless (and (exact-integer? max-checks) (> max-checks 0))
     (error "invalid nonmembership verification budget" max-checks))
   (let* ((query (vector-ref (reasoning-candidate-query spec) 0))
@@ -270,7 +265,7 @@
       (let* ((steps preflight) (bounded? #f) (invalid? #f)
              (direct? (match closure ([] #t) ([_] #t) ([_ _] #t) (else #f)))
              (index (if direct? [] (make-hash-table-eq size: (length closure)))))
-        (def (relation-entry name)
+        (def (relation-entry (name : :symbol))
           (if direct?
             (let (entry (assq name index)) (and entry (cdr entry)))
             (hash-get index name)))
@@ -288,12 +283,12 @@
                    (set! index (cons (cons (car entry) value) index))
                    (hash-put! index (car entry) value))))))
          closure)
-        (def (rows name)
+        (def (rows (name : :symbol))
           (let (entry (relation-entry name))
             (if entry (car entry) [])))
-        (def (contains? name row)
+        (def (contains? (name : :symbol) (row : :list)) => :boolean
           (let (entry (relation-entry name))
-            (and entry (hash-get (cdr entry) row))))
+            (if (and entry (hash-get (cdr entry) row)) #t #f)))
         (unless bounded?
           (for-each
          (lambda (entry)
@@ -338,7 +333,7 @@
                                    (vector #f (binding-patterns (cdr clause))
                                            (rows (car clause)))))
                                (vector-ref rule 1))))
-               (def (walk remaining bindings)
+               (def (walk (remaining : :list) (bindings : :list))
                  (unless (or bounded? invalid?)
                    (if (null? remaining)
                      (unless (or covered-head?
@@ -379,11 +374,9 @@
 ;;; The public checker validates the mutable snapshot before any accessor
 ;;; or size calculation. A malformed or oversized external certificate
 ;;; returns invalid; it never gets an unbounded list traversal.
-;; : (forall (row) (-> (Snapshot row) (Candidate row) Digest Status (Rows row) PositiveNonmembership Nat Verdict))
-;; : (-> ReasoningSnapshot InspectedCandidate Digest Status Rows PositiveNonmembership Nat Verdict)
 (def (candidate-verify-positive-nonmembership
       snapshot spec candidate-digest native-status native-rows
-      certificate max-checks)
+      certificate max-checks) => :symbol
   (if (reasoning-snapshot-valid? snapshot)
     (candidate-verify-positive-nonmembership/valid-snapshot
      snapshot spec candidate-digest native-status native-rows

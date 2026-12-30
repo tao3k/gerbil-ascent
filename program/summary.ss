@@ -4,7 +4,7 @@
 
 ;;; Static rule dependency SCCs. This is declaration metadata, independent of
 ;;; source rows and of the evaluator's (possibly coarser) strata.
-(import (only-in :clan/poo/object .o .ref)
+(import (only-in :clan/poo/object .o .ref object?)
         (only-in :gerbil-ascent/core/dependency-graph gerbil-ascent-graph-components)
         (only-in :std/list/list append-map delete-duplicates/hash))
 
@@ -32,15 +32,12 @@
 
 ;;; All reads of a consumer are published together. Its edge is either absent
 ;;; or the current list head, so duplicate admission needs no per-vertex table.
-;; : (-> Successors Natural Natural Void)
-(def (publish-summary-edge! successors producer consumer)
+(def (publish-summary-edge! (successors : :vector) (producer : :fixnum) (consumer : :fixnum))
   (let (neighbors (vector-ref successors producer))
     (unless (and (pair? neighbors) (= (car neighbors) consumer))
       (vector-set! successors producer (cons consumer neighbors)))))
 
 ;; gerbil-ascent-program-summary
-;;   : (forall (row) (-> (Program row) (ProgramSummary row)))
-;;   : (-> Program ProgramSummary)
 ;;   | doc m%
 ;;       Return one POO SCC descriptor per rule dependency component.
 ;;       Components expose source rule indexes, dynamic relation names,
@@ -56,7 +53,7 @@
 ;; Rule vertices match the pinned macro's dependency graph. This summary is
 ;; immutable declaration metadata, so retained source updates do not rebuild
 ;; it and never alias mutable relation storage.
-(def (gerbil-ascent-program-summary program)
+(def (gerbil-ascent-program-summary (program :~ object?))
   (let* ((rules (.ref program 'rules))
          (count (length rules))
          (rule-vector (list->vector rules))

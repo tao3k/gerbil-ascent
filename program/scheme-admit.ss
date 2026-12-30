@@ -12,23 +12,22 @@
         (only-in "scheme-query.ss" make-relational-solution)
         (only-in "evaluate.ss" gerbil-ascent-make-engine)
         (only-in :clan/poo/object .ref)
-        (only-in :clan/poo/mop validate)
+        (only-in :clan/poo/type validate)
         (only-in :std/error exception->string)
         (only-in :std/list/list append-map))
-(export relational-compose relational-admit relational-admit/report relational-solve
+(export relational-admission relational-compose relational-admit relational-admit/report relational-solve
         relational-admission-report? relational-admission-report-admission
         relational-admission-report-diagnostic relational-diagnostic?
         relational-diagnostic-code relational-diagnostic-path relational-diagnostic-detail
         relational-diagnostic-origin)
 
-(defstruct relational-admission (run))
-(defstruct relational-diagnostic (code path detail origin))
-(defstruct relational-admission-report (admission diagnostic))
+(defstruct relational-admission (run) final: #t)
+(defstruct relational-diagnostic (code path detail origin) final: #t)
+(defstruct relational-admission-report (admission diagnostic) final: #t)
 
 ;;; Composition is inert. Admission checks the assembled schema and rules
 ;;; later, after every fragment has contributed to the whole program.
 ;; relational-compose
-;;   : (-> Fragments FactBudget FactBudget FactBudget Program)
 ;;   | doc m%
 ;;       Combine fragment declarations in order; planning and source admission follow later.
 ;;
@@ -39,7 +38,7 @@
 ;;       ;; => an assembled, unadmitted program
 ;;       ```
 ;;     %
-(def (relational-compose fragments input-limit derived-limit output-limit)
+(def (relational-compose (fragments : :list) input-limit derived-limit output-limit)
   (for-each
    (lambda (fragment)
      (validate GerbilAscentFragmentContract fragment))
@@ -55,7 +54,6 @@
 ;;; constructors. A report caller may observe a planner path without
 ;;; duplicating the planner's binding and stratification rules.
 ;; relational-admit
-;;   : (-> Program (Maybe PlanErrorObserver) Admission)
 ;;   | doc m%
 ;;       Snapshot and plan the checked program. The optional observer receives planner failures; no rules execute at this boundary.
 ;;
@@ -66,7 +64,7 @@
 ;;       ;; => a prepared one-shot admission, or a raised validation error
 ;;       ```
 ;;     %
-(def (relational-admit program (on-plan-error #f))
+(def (relational-admit program (on-plan-error #f)) => relational-admission
   (let (snapshot (relational-snapshot-program program))
     (let ((run (gerbil-ascent-make-engine
                 snapshot #f #f #f #f on-plan-error))
@@ -142,7 +140,6 @@
 ;;; The prepared engine runs once. Successful repeats reuse its completed
 ;;; result; a failed run cannot expose or retry partially changed state.
 ;; relational-solve
-;;   : (-> Admission Solution)
 ;;   | doc m%
 ;;       Complete a prepared admission. Successful repeats reuse its result; failed and reentrant execution remain rejected.
 ;;
@@ -156,5 +153,6 @@
 (def (relational-solve admission)
   (unless (relational-admission? admission)
     (error "relational solve requires admission" admission))
-  (make-relational-solution
-   ((relational-admission-run admission))))
+  (using (admission :- relational-admission)
+    (make-relational-solution
+     ((relational-admission-run admission)))))
